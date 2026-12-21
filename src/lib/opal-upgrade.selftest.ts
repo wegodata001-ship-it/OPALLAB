@@ -10,6 +10,7 @@ import {
   STAGE_PICK_FIELDS,
   isProductionPickCategory,
   isProductionPickStage,
+  pickCategoryRequiresImage,
   stageForPickCategory,
 } from "./workflow/production-picks";
 import { buildMonthlyLedger, signedLedgerAmount } from "./accounts/doctor-monthly-ledger";
@@ -72,6 +73,13 @@ assert(isProductionPickStage("DESIGN") && isProductionPickStage("MILLING") && !i
 assert(STAGE_PICK_FIELDS.PRINTING_3D!.map((f) => f.kind).join() === "PRINTER,PRINT_MATERIAL", "printing fields");
 assert(stageForPickCategory("MILLING_MACHINE") === "MILLING", "machine → milling");
 assert(isProductionPickCategory("DESIGNER") && !isProductionPickCategory("CROWN"), "pick categories");
+assert(STAGE_PICK_FIELDS.MILLING!.map((f) => f.kind).join() === "MILLING_MACHINE,MILLING_MATERIAL", "machine above material");
+assert(
+  !pickCategoryRequiresImage("DESIGNER") &&
+    (["PRINTER", "PRINT_MATERIAL", "MILLING_MACHINE", "MILLING_MATERIAL"] as const).every(pickCategoryRequiresImage),
+  "designers are name-only, galleries need an image",
+);
+assert(Object.values(STAGE_PICK_FIELDS).flat().every((f) => f.addLabel), "every pick list has a + add action");
 
 function u(roles: UserRole[]): User {
   return { id: roles.join(), role: roles[0], roles } as unknown as User;
