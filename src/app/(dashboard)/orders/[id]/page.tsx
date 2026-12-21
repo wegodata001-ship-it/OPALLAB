@@ -17,7 +17,7 @@ import { TelegramOrderButton } from "@/components/orders/telegram-order-button";
 import { ExportActions } from "@/components/shared/export-actions";
 import { OrderHistoryButton } from "@/components/orders/order-history-modal";
 import { formatDate, formatCurrency } from "@/lib/utils";
-import { canEditOrders, canDeleteOrders } from "@/lib/permissions";
+import { canEditOrders, canDeleteOrders, canEditOrderFinalPrice } from "@/lib/permissions";
 import { catalogLabel, CATALOG_CATEGORY_LABELS } from "@/lib/orders/order-catalog";
 import {
   GENDER_LABELS,
@@ -48,6 +48,7 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
   }
 
   const canEdit = currentUser && canEditOrders(currentUser);
+  const canEditPrice = Boolean(canEdit && currentUser && canEditOrderFinalPrice(currentUser));
   const canDelete = currentUser && canDeleteOrders(currentUser);
   const materialLabels = order.materials.map((m) => catalogLabel(orderCatalog, "MATERIAL", m));
   const workLabels = order.workTypes
@@ -157,7 +158,20 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
             <span className="text-slate-500">יעד</span><span>{formatDate(order.completionDate)}</span>
             <span className="text-slate-500">מחיר</span>
             <span className="font-semibold text-opal-gold-dark">
-              {order.totalPrice != null ? formatCurrency(order.totalPrice) : "—"}
+              {order.totalPrice != null ? (
+                formatCurrency(order.totalPrice)
+              ) : order.otherWorkKind === "REWORK_FREE" ? (
+                "—"
+              ) : (
+                <span className="inline-flex flex-wrap items-center gap-2 font-normal">
+                  <span className="text-amber-700">לא הוגדר מחיר</span>
+                  {canEditPrice && !editing && (
+                    <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+                      הזן מחיר
+                    </Button>
+                  )}
+                </span>
+              )}
             </span>
             <span className="text-slate-500">כרטסת</span>
             <span className="text-sm">

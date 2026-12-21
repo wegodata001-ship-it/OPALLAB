@@ -92,7 +92,7 @@ import {
 import { parseSlotFromNotes } from "@/lib/orders/upload-slots";
 import { defaultLabSettings } from "@/lib/constants/lab-settings";
 import { filterSnapshotForUser, buildOrderWhereForUser, canViewPatientIdNumber } from "@/lib/access-control";
-import { isDoctorPortalUser } from "@/lib/permissions";
+import { canEditOrderFinalPrice, isDoctorPortalUser } from "@/lib/permissions";
 import { resolveCourierId } from "@/lib/services/courier.service";
 import { logForbiddenAttempt } from "@/lib/rbac";
 import { hasStageCompletionRole } from "@/lib/workflow-permissions";
@@ -150,7 +150,11 @@ function isDoctorOnlyActor(actor: User | null | undefined): actor is User {
   return Boolean(actor && isDoctorUser(actor) && !isSystemAdminUser(actor));
 }
 
-/** Doctors never set prices — the server recomputes from the doctor's price book. */
+function canActorSetOrderPrice(actor: User | null | undefined): boolean {
+  return Boolean(actor && canEditOrderFinalPrice(actor));
+}
+
+/** Only price editors may send prices — for everyone else the server recomputes from the doctor's price book. */
 function withoutClientPricing<T extends CreateOrderInput | UpdateOrderInput>(input: T): T {
   return {
     ...input,
@@ -163,6 +167,83 @@ function withoutClientPricing<T extends CreateOrderInput | UpdateOrderInput>(inp
     pricePerJaw: undefined,
     jawCount: undefined,
   } as T;
+}
+
+function sameMembers(a: readonly (string | number)[], b: readonly (string | number)[]): boolean {
+  if (a.length !== b.length) return false;
+  const sa = a.map(String).sort();
+  const sb = b.map(String).sort();
+  return sa.every((v, i) => v === sb[i]);
+}
+
+/**
+ * Order edit by a user without price permission: client prices are ignored. The saved price is kept,
+ * or recomputed from the doctor's price book when the billable composition changed.
+ */
+async function serverPricedOrderUpdate(
+  tx: Prisma.TransactionClient,
+  input: UpdateOrderInput,
+  order: {
+    doctorId: string | null;
+    pricingMode: string | null;
+    otherWorkKind: string | null;
+    allInXType: string | null;
+    materials: string[];
+    workTypes: string[];
+    splintTypeIds: string[];
+    splintTypeId: string | null;
+    selectedTeeth: number[];
+    totalPrice: number | null;
+  },
+  next: { doctorId: string | null; splintTypeIds: string[] | undefined },
+): Promise<UpdateOrderInput> {
+  const stripped = withoutClientPricing(input);
+  const savedSplintIds = normalizeSplintTypeIds(order.splintTypeIds, order.splintTypeId);
+  const pricingMode = parsePricingMode(input.pricingMode ?? order.pricingMode);
+  const otherWorkKind =
+    input.otherWorkKind !== undefined
+      ? parseOtherWorkKind(input.otherWorkKind)
+      : parseOtherWorkKind(order.otherWorkKind);
+  const allInXType = input.allInXType !== undefined ? input.allInXType : order.allInXType;
+  const materials = input.materials ?? order.materials;
+  const splintTypeIds = next.splintTypeIds ?? savedSplintIds;
+  const workTypes = syncWorkTypesWithSplint(input.workTypes ?? order.workTypes, splintTypeIds);
+  const selectedTeeth = input.selectedTeeth ?? order.selectedTeeth;
+
+  const compositionChanged =
+    next.doctorId !== order.doctorId ||
+    pricingMode !== parsePricingMode(order.pricingMode) ||
+    otherWorkKind !== parseOtherWorkKind(order.otherWorkKind) ||
+    (allInXType ?? null) !== (order.allInXType ?? null) ||
+    !sameMembers(materials, order.materials) ||
+    !sameMembers(workTypes, order.workTypes) ||
+    !sameMembers(splintTypeIds, savedSplintIds) ||
+    !sameMembers(selectedTeeth, order.selectedTeeth);
+  if (!compositionChanged || !next.doctorId) return stripped;
+
+  const snapshot = await resolveOrderPriceSnapshot(tx, {
+    doctorId: next.doctorId,
+    materials,
+    workTypes,
+    splintTypeIds: pricingMode === "REGULAR" ? splintTypeIds : [],
+    selectedTeeth,
+    pricingMode,
+    allInXType,
+    otherWorkKind,
+    repairPrice: otherWorkKind === "REPAIR_OTHER" ? order.totalPrice : null,
+    priceManuallyEdited: false,
+  });
+  return {
+    ...stripped,
+    totalPrice: snapshot.totalPrice,
+    priceLines: snapshot.lines,
+    priceUnit: snapshot.priceUnit,
+    priceQuantity: snapshot.priceQuantity,
+    calculatedPrice: snapshot.calculatedPrice,
+    priceManuallyEdited: snapshot.priceManuallyEdited,
+    pricePerJaw: snapshot.pricePerJaw,
+    jawCount: snapshot.jawCount,
+  };
 }
 
 function resolveOrderBridgeGroups(
@@ -512,7 +593,7 @@ export class AppDataService {
   async createOrder(rawInput: CreateOrderInput, userId: string): Promise<Order> {
     const now = new Date();
     const actor = await this.getUserById(userId);
-    const input = isDoctorOnlyActor(actor) ? withoutClientPricing(rawInput) : rawInput;
+    const input = canActorSetOrderPrice(actor) ? rawInput : withoutClientPricing(rawInput);
     const patientName = input.patientName?.trim() || "לא צוין";
     const doctorName = input.doctorName?.trim() || "לא צוין";
 
@@ -752,8 +833,8 @@ export class AppDataService {
     if (order.status !== "DRAFT") {
       throw new AppError("VALIDATION_ERROR", "ניתן לעדכן טיוטה בלבד", 400);
     }
-    let input = rawInput;
     const actor = await this.getUserById(userId);
+    let input = canActorSetOrderPrice(actor) ? rawInput : withoutClientPricing(rawInput);
     if (isDoctorOnlyActor(actor)) {
       const linked = await prisma.doctor.findFirst({ where: { userId } });
       if (!linked || order.doctorId !== linked.id) {
@@ -772,7 +853,7 @@ export class AppDataService {
   async finalizeDraftOrder(rawInput: CreateOrderInput & { orderId: string }, userId: string): Promise<Order> {
     const now = new Date();
     const actor = await this.getUserById(userId);
-    const input = isDoctorOnlyActor(actor) ? withoutClientPricing(rawInput) : rawInput;
+    const input = canActorSetOrderPrice(actor) ? rawInput : withoutClientPricing(rawInput);
 
     const fileCountBefore = await prisma.orderFile.count({
       where: { orderId: input.orderId, isCurrent: true },
@@ -1510,8 +1591,10 @@ export class AppDataService {
     );
   }
 
-  async updateOrder(input: UpdateOrderInput, userId: string): Promise<void> {
+  async updateOrder(rawInput: UpdateOrderInput, userId: string): Promise<void> {
     const now = new Date();
+    const canSetPrice = canActorSetOrderPrice(await this.getUserById(userId));
+    let input = rawInput;
     let priceAdjust: {
       adjusted: boolean;
       previousAmount: number | null;
@@ -1586,6 +1669,13 @@ export class AppDataService {
           : input.splintTypeId !== undefined
             ? normalizeSplintTypeIds(null, input.splintTypeId)
             : undefined;
+
+      if (!canSetPrice) {
+        input = await serverPricedOrderUpdate(tx, rawInput, order, {
+          doctorId: doctorId ?? null,
+          splintTypeIds: resolvedSplintIds,
+        });
+      }
 
       await tx.order.update({
         where: { id: input.orderId },

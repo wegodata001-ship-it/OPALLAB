@@ -12,7 +12,7 @@ import {
   type PricingMode,
 } from "@/lib/orders/doctor-pricing";
 import { allInXBillableOptions } from "@/lib/orders/doctor-pricing";
-import { canEditOrders, canManageOrderCatalog } from "@/lib/permissions";
+import { canEditOrderFinalPrice, canManageOrderCatalog } from "@/lib/permissions";
 import { useApp } from "@/providers/AppProvider";
 import type { OrderPriceLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -44,14 +44,21 @@ interface OrderPricePanelProps {
   allInXType: string | null;
   onAllInXTypeChange: (code: string | null) => void;
   allowFinalEdit?: boolean;
+  /** Lets price editors override the final price while the saved snapshot is shown. */
+  snapshotFinalPrice?: {
+    value: number | null | undefined;
+    onChange: (v: number | null) => void;
+  };
   className?: string;
 }
 
 function FinalPriceInput({
+  id,
   canEdit,
   value,
   onChange,
 }: {
+  id?: string;
   canEdit: boolean;
   value: number | null;
   onChange: (v: number | null) => void;
@@ -67,6 +74,7 @@ function FinalPriceInput({
     <div className="flex items-center gap-1">
       <span className="text-xs text-slate-400">₪</span>
       <Input
+        id={id}
         type="number"
         min={0}
         step="0.01"
@@ -87,6 +95,36 @@ function FinalPriceInput({
   );
 }
 
+function ManualFinalPriceRow({
+  withDivider,
+  manualOnly,
+  canEdit,
+  value,
+  onChange,
+}: {
+  withDivider: boolean;
+  manualOnly: boolean;
+  canEdit: boolean;
+  value: number | null;
+  onChange: (v: number | null) => void;
+}) {
+  return (
+    <div className={cn("space-y-1", withDivider && "border-t border-slate-200 pt-2")}>
+      <div className="flex justify-between gap-3 items-center">
+        <Label htmlFor={canEdit ? "order-final-price" : undefined} className="mb-0 font-semibold text-slate-800">
+          {manualOnly ? "מחיר סופי (ידני)" : "מחיר סופי"}
+        </Label>
+        <FinalPriceInput id="order-final-price" canEdit={canEdit} value={value} onChange={onChange} />
+      </div>
+      {manualOnly && canEdit && value == null && (
+        <p className="text-xs text-slate-500">
+          אין מחיר מחושב מהמחירון — הזן מחיר ידני כדי שניתן יהיה לסיים את העבודה ולחייב בכרטסת.
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function OrderPricePanel({
   pricing,
   pricingMode,
@@ -101,12 +139,16 @@ export function OrderPricePanel({
   allInXType,
   onAllInXTypeChange,
   allowFinalEdit,
+  snapshotFinalPrice,
   className,
 }: OrderPricePanelProps) {
   const { currentUser, orderCatalog } = useApp();
   const canManage = currentUser ? canManageOrderCatalog(currentUser) : false;
   const canEditFinal =
-    allowFinalEdit ?? (currentUser ? canEditOrders(currentUser) : false);
+    allowFinalEdit ?? (currentUser ? canEditOrderFinalPrice(currentUser) : false);
+  const snapshotOverride = useSnapshot ? snapshotFinalPrice : undefined;
+  const finalEditable = canEditFinal && (!useSnapshot || Boolean(snapshotOverride));
+  const onFinalChange = snapshotOverride ? snapshotOverride.onChange : pricing.setFinalPrice;
 
   const allInOptions = allInXBillableOptions(orderCatalog);
 
@@ -135,10 +177,17 @@ export function OrderPricePanel({
     useSnapshot && snapshot?.calculatedPrice != null
       ? snapshot.calculatedPrice
       : pricing.calculatedPrice;
-  const finalPrice =
-    useSnapshot && snapshot?.finalPrice != null ? snapshot.finalPrice : pricing.finalPrice;
+  const snapshotFinal =
+    snapshotOverride && snapshotOverride.value !== undefined
+      ? snapshotOverride.value
+      : snapshot?.finalPrice;
+  const finalPrice = useSnapshot
+    ? snapshotOverride
+      ? (snapshotFinal ?? null)
+      : (snapshotFinal ?? pricing.finalPrice)
+    : pricing.finalPrice;
   const manuallyEdited = useSnapshot
-    ? Boolean(snapshot?.priceManuallyEdited)
+    ? Boolean(snapshot?.priceManuallyEdited) || snapshotOverride?.value !== undefined
     : pricing.priceManuallyEdited;
   const missing = useSnapshot ? [] : pricing.missing;
   const notesDisplay = useSnapshot ? snapshot?.otherWorkNotes ?? otherWorkNotes : otherWorkNotes;
@@ -256,9 +305,9 @@ export function OrderPricePanel({
           <div className="flex justify-between gap-3 items-center">
             <span className="text-slate-600">מחיר</span>
             <FinalPriceInput
-              canEdit={canEditFinal && !useSnapshot}
+              canEdit={finalEditable}
               value={finalPrice}
-              onChange={pricing.setFinalPrice}
+              onChange={onFinalChange}
             />
           </div>
           <div className="flex justify-between border-t border-slate-200 pt-2 font-semibold">
@@ -297,9 +346,9 @@ export function OrderPricePanel({
           <div className="flex justify-between gap-3 items-center border-t border-slate-200 pt-2">
             <span className="font-semibold">מחיר סופי</span>
             <FinalPriceInput
-              canEdit={canEditFinal && !useSnapshot}
+              canEdit={finalEditable}
               value={finalPrice}
-              onChange={pricing.setFinalPrice}
+              onChange={onFinalChange}
             />
           </div>
           {manuallyEdited &&
@@ -354,16 +403,13 @@ export function OrderPricePanel({
               </li>
             </ul>
           )}
-          {lines.length > 0 && (
-            <div className="flex justify-between gap-3 items-center border-t border-slate-200 pt-2">
-              <span className="font-semibold text-slate-800">מחיר סופי</span>
-              <FinalPriceInput
-                canEdit={canEditFinal && !useSnapshot}
-                value={finalPrice}
-                onChange={pricing.setFinalPrice}
-              />
-            </div>
-          )}
+          <ManualFinalPriceRow
+            withDivider={lines.length > 0}
+            manualOnly={lines.length === 0}
+            canEdit={finalEditable}
+            value={finalPrice}
+            onChange={onFinalChange}
+          />
           {manuallyEdited &&
             calculated != null &&
             finalPrice != null &&
@@ -372,6 +418,18 @@ export function OrderPricePanel({
                 נערך ידנית (מחושב היה {formatCurrency(calculated)})
               </p>
             )}
+        </div>
+      )}
+
+      {displayMode === "EMPTY" && (finalEditable || finalPrice != null) && (
+        <div className="text-sm">
+          <ManualFinalPriceRow
+            withDivider={false}
+            manualOnly
+            canEdit={finalEditable}
+            value={finalPrice}
+            onChange={onFinalChange}
+          />
         </div>
       )}
 

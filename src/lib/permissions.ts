@@ -135,9 +135,9 @@ export function canManageDoctorPrices(user: Pick<User, "role" | "roles">): boole
   return canManageOrderCatalog(user);
 }
 
-/** ADMIN / OWNER only — edit order final price override. */
+/** ADMIN / OWNER only (pricing permission) — enter or override an order's final price. */
 export function canEditOrderFinalPrice(user: Pick<User, "role" | "roles">): boolean {
-  return canEditOrders(user);
+  return canManageDoctorPrices(user);
 }
 
 export function isCourierPortalUser(user: Pick<User, "role" | "roles">): boolean {

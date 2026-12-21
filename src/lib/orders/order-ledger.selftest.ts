@@ -6,6 +6,8 @@ import {
   MISSING_ORDER_PRICE_MESSAGE,
 } from "./order-ledger";
 import { AppError } from "@/lib/errors/app-error";
+import { canEditOrderFinalPrice } from "@/lib/permissions";
+import type { UserRole } from "@/lib/types";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
@@ -50,6 +52,14 @@ function run() {
   assertOrderPriceReadyForBilling({ totalPrice: 0 });
   assertOrderPriceReadyForBilling({ totalPrice: 500 });
   assertOrderPriceReadyForBilling({ totalPrice: null, otherWorkKind: "REWORK_FREE" });
+  assert(MISSING_ORDER_PRICE_MESSAGE.includes("עריכת ההזמנה"), "message points to where price is entered");
+
+  const as = (...roles: UserRole[]) => ({ role: roles[0], roles });
+  assert(canEditOrderFinalPrice(as("ADMIN")), "admin may set manual price");
+  assert(canEditOrderFinalPrice(as("OWNER")), "owner may set manual price");
+  for (const role of ["SECRETARY", "DESIGNER", "FINISH", "PACKAGING", "DOCTOR", "COURIER"] as const) {
+    assert(!canEditOrderFinalPrice(as(role)), `${role} may not set manual price`);
+  }
 
   console.log("order-ledger.selftest: ALL PASSED");
 }
