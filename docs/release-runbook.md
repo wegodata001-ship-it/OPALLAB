@@ -16,7 +16,7 @@
 | 6 | בדיקות תפקידים | מיד אחרי 5 | — |
 | 4 | Backfill שליחים | רק אחרי אישור עסקי | [אישור] |
 
-## שלב S — תיקון אבטחה דחוף: Data API פתוח [אישור]
+## שלב S — תיקון אבטחה דחוף: Data API פתוח [בוצע]
 
 ממצאים (21.12.2026, בדיקות קריאה בלבד):
 
@@ -51,6 +51,14 @@ npx supabase db query --remote=<ref> --read-only --output-format json -f scripts
 ```
 
 תוצאה צפויה: `rls_enabled = public_tables = 68`, ו-`anon_any_privilege = authenticated_any_privilege = default_acl_mentions_anon = 0`. בדיקה חיצונית: `smoke-roles.ts` עם `SUPABASE_URL` ו-`SUPABASE_PUBLISHABLE_KEY` צריך להחזיר שאינו 200 לכל טבלה. אחר כך בודקים בדפדפן כניסה, הזמנות, העלאת קובץ ופתיחת קובץ. ה-SQL לוקח נעילה קצרה על כל טבלה, עם `lock_timeout` של 5 שניות; אם הנעילה לא מתקבלת, השינוי כולו מתבטל.
+
+**בוצע ב-21.12.2026 בסביבות 08:45 UTC, באישור:**
+- המסד: `rls_enabled = public_tables = 68`, וכל ההרשאות של `anon`/`authenticated` וה-default privileges הם 0. אין טבלאות עם FORCE RLS. ל-`postgres` יש קריאה וכתיבה מלאות על 68/68 הטבלאות, ו-`service_role` ממשיך לגשת ל-`storage.objects`.
+- בדיקה חיצונית עם המפתח הציבורי: 401 ב-`Patient`, `User`, `Order`, `Payment`, `TrustedDevice` ו-`Shipment`.
+- האפליקציה: `/` מחזיר 200, `/api/data` ללא התחברות מחזיר 401, וניסיון כניסה עם משתמש שאינו קיים מחזיר 401 תקין. זה מוכיח שקריאה וכתיבה דרך Prisma עובדות.
+- עדיין לא נבדקו בדפדפן כניסה אמיתית, הזמנות והעלאת קובץ (אין משתמשי בדיקה).
+
+המיגרציה עדיין לא רשומה ב-`_prisma_migrations`. בפרסום, `migrate deploy` יריץ אותה שוב בלי שינוי, כי היא idempotent (נבדק בחזרה).
 
 שכבה שנייה, אופציונלית והפיכה מיד: Dashboard → Project Settings → Data API → כיבוי ה-Data API (או הסרת `public` מ-Exposed schemas). זה לא משפיע על Storage ועל Auth.
 
