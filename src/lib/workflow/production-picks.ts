@@ -8,8 +8,10 @@ export type ProductionPickField = {
   prompt: string;
   /** Short label used when displaying the saved value. */
   shortLabel: string;
-  /** Show the options as a large image gallery (name under each image). */
+  /** Show the options as a large image gallery (name under each image). Gallery fields have no free-text entry. */
   gallery?: boolean;
+  /** Label of the "+" menu item that adds a new option (image + name) to this list. */
+  addLabel?: string;
 };
 
 /** Which pick-lists each production stage exposes (order = display order). */
@@ -20,8 +22,8 @@ export const STAGE_PICK_FIELDS: Record<ProductionPickStage, ProductionPickField[
     { kind: "PRINT_MATERIAL", prompt: "בחר חומר הדפסה", shortLabel: "חומר" },
   ],
   MILLING: [
-    { kind: "MILLING_MACHINE", prompt: "בחר מחרטה", shortLabel: "מחרטה", gallery: true },
-    { kind: "MILLING_MATERIAL", prompt: "בחר חומר חריטה", shortLabel: "חומר", gallery: true },
+    { kind: "MILLING_MACHINE", prompt: "בחר מחרטה", shortLabel: "מחרטה", gallery: true, addLabel: "הוסף מחרטה" },
+    { kind: "MILLING_MATERIAL", prompt: "בחר חומר חריטה", shortLabel: "חומר", gallery: true, addLabel: "הוסף חומר חריטה" },
   ],
 };
 

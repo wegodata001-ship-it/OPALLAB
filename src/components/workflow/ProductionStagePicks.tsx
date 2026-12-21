@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Check, ImageOff, Loader2, Settings2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, ImageOff, ImagePlus, Loader2, Plus, Settings2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { CatalogManageModal } from "@/components/orders/catalog-manage-modal";
@@ -9,7 +9,9 @@ import { useApp } from "@/providers/AppProvider";
 import { canManageOrderCatalog } from "@/lib/permissions";
 import { activeCatalogOptions, CATALOG_CATEGORY_LABELS } from "@/lib/orders/order-catalog";
 import { isImageOnlyOption } from "@/lib/orders/catalog-display";
+import { compressImageIfNeeded } from "@/lib/orders/compress-image";
 import {
+  PRODUCTION_PICK_LABEL_MAX,
   STAGE_PICK_FIELDS,
   STAGE_PICK_PROMPT,
   type ProductionPickField,
@@ -169,16 +171,117 @@ function PickSection({
           </p>
         )}
       </div>
-      <input
-        aria-label={`הזנה ידנית · ${field.shortLabel}`}
-        value={manual}
-        disabled={busy}
-        onChange={(e) => onDraft(e.target.value ? { label: e.target.value } : draftFromSelection(selection))}
-        placeholder="או הזנה ידנית"
-        maxLength={80}
-        className="h-9 w-full rounded-lg border px-2 text-sm"
-      />
+      {!field.gallery && (
+        <input
+          aria-label={`הזנה ידנית · ${field.shortLabel}`}
+          value={manual}
+          disabled={busy}
+          onChange={(e) => onDraft(e.target.value ? { label: e.target.value } : draftFromSelection(selection))}
+          placeholder="או הזנה ידנית"
+          maxLength={80}
+          className="h-9 w-full rounded-lg border px-2 text-sm"
+        />
+      )}
     </section>
+  );
+}
+
+const ADD_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+
+function AddOptionPanel({
+  field,
+  onCancel,
+  onAdded,
+}: {
+  field: ProductionPickField;
+  onCancel: () => void;
+  onAdded: () => Promise<void>;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!preview) return;
+    return () => URL.revokeObjectURL(preview);
+  }, [preview]);
+
+  function pickFile(next: File | null) {
+    setError(null);
+    setFile(next);
+    setPreview(next ? URL.createObjectURL(next) : null);
+  }
+
+  async function submit() {
+    if (busy) return;
+    const label = name.trim();
+    if (!file) return setError("יש לבחור תמונה");
+    if (!label) return setError("יש להזין שם");
+    setBusy(true);
+    setError(null);
+    try {
+      const upload = await compressImageIfNeeded(file);
+      if (upload.size > ADD_IMAGE_MAX_BYTES) throw new Error("התמונה גדולה מדי (עד 4MB)");
+      const form = new FormData();
+      form.set("category", field.kind);
+      form.set("label", label);
+      form.set("file", upload);
+      await readJson(await fetch("/api/order-catalog/with-image", { method: "POST", credentials: "include", body: form }));
+      await onAdded();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "השמירה נכשלה");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-3 rounded-xl border border-opal-gold/40 bg-opal-gold/5 p-3">
+      <p className="text-sm font-semibold text-slate-800">{field.addLabel}</p>
+      {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
+      <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-slate-300 bg-white p-3 text-xs text-slate-500 hover:border-opal-gold/60">
+        {preview ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={preview} alt="" className="h-28 w-full rounded-lg object-contain" />
+        ) : (
+          <ImagePlus className="h-8 w-8 text-slate-300" />
+        )}
+        <span>{file ? "החלפת תמונה" : "בחירת תמונה מהמחשב או מהטלפון"}</span>
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="sr-only"
+          disabled={busy}
+          onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
+        />
+      </label>
+      <input
+        aria-label="שם הפריט"
+        value={name}
+        disabled={busy}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="שם שיופיע מתחת לתמונה"
+        maxLength={PRODUCTION_PICK_LABEL_MAX}
+        className="h-9 w-full rounded-lg border bg-white px-2 text-sm"
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            void submit();
+          }
+        }}
+      />
+      <div className="flex justify-center gap-2">
+        <Button type="button" size="sm" className="min-w-20" disabled={busy || !file || !name.trim()} onClick={() => void submit()}>
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+          שמור
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onCancel}>
+          ביטול
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -202,9 +305,13 @@ export function ProductionStagePicks({
   const [drafts, setDrafts] = useState<Partial<Record<ProductionPickCategory, Draft>>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [addKind, setAddKind] = useState<ProductionPickCategory | null>(null);
 
   const fields = STAGE_PICK_FIELDS[stage];
   const prompt = STAGE_PICK_PROMPT[stage];
+  const addable = canManage ? fields.filter((f) => f.addLabel) : [];
+  const addField = addable.find((f) => f.kind === addKind) ?? null;
   const selectionFor = (kind: ProductionPickCategory) => selections.find((s) => s.kind === kind);
   const saved = fields.map((field) => ({ field, selection: selectionFor(field.kind) })).filter((x) => x.selection);
   if (!canRecord && saved.length === 0) return null;
@@ -213,6 +320,8 @@ export function ProductionStagePicks({
 
   function openDialog() {
     setError(null);
+    setAddMenuOpen(false);
+    setAddKind(null);
     setDrafts(Object.fromEntries(fields.map((f) => [f.kind, draftFromSelection(selectionFor(f.kind))])));
     setOpen(true);
   }
@@ -283,6 +392,49 @@ export function ProductionStagePicks({
       )}
       <Modal open={open} onClose={() => !busy && setOpen(false)} title={prompt} className="max-w-md">
         <div className="space-y-4 text-right text-sm">
+          {addable.length > 0 && (
+            <div className="relative -mt-1 flex justify-end">
+              <button
+                type="button"
+                disabled={busy}
+                aria-label="הוספת פריט לרשימה"
+                aria-expanded={addMenuOpen}
+                title="הוספת פריט לרשימה"
+                onClick={() => setAddMenuOpen((v) => !v)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-opal-gold/50 bg-white text-opal-gold shadow-sm hover:bg-opal-gold hover:text-white disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" strokeWidth={2.5} />
+              </button>
+              {addMenuOpen && (
+                <div className="absolute left-0 top-9 z-10 min-w-40 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                  {addable.map((f) => (
+                    <button
+                      key={f.kind}
+                      type="button"
+                      className="block w-full px-3 py-2 text-right text-sm hover:bg-slate-50"
+                      onClick={() => {
+                        setAddKind(f.kind);
+                        setAddMenuOpen(false);
+                      }}
+                    >
+                      {f.addLabel}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          {addField && (
+            <AddOptionPanel
+              key={addField.kind}
+              field={addField}
+              onCancel={() => setAddKind(null)}
+              onAdded={async () => {
+                await onChanged();
+                setAddKind(null);
+              }}
+            />
+          )}
           {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{error}</p>}
           {fields.map((field, index) => (
             <div key={field.kind} className={cn(index > 0 && "border-t pt-4")}>
