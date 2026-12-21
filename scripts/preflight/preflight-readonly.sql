@@ -58,7 +58,8 @@ SELECT json_build_object(
       ) d
     ),
     'usernames_like_courier_placeholder', (SELECT count(*) FROM "User" WHERE email LIKE '%@couriers.opal.local'),
-    'shipment_statuses', (SELECT json_object_agg(status, n) FROM (SELECT status, count(*) n FROM "Shipment" GROUP BY status) s)
+    'shipments_by_order_status', (SELECT json_object_agg(status, n) FROM (SELECT o.status, count(*) n FROM "Shipment" sh JOIN "Order" o ON o.id = sh."orderId" GROUP BY o.status) s),
+    'shipments_open', (SELECT count(*) FROM "Shipment" WHERE "shippedAt" IS NOT NULL AND "deliveredAt" IS NULL)
   ),
   'storage_buckets', (
     SELECT coalesce(json_agg(json_build_object(

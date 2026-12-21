@@ -121,7 +121,9 @@ function expectedFromBaseSchema() {
       const cm = line.trim().match(/^"([^"]+)"\s+(.+?)(,)?$/);
       if (!cm) continue;
       const rest = cm[2]!;
-      const typeMatch = rest.match(/^("[^"]+"(?:\[\])?|[A-Z ]+?(?:\(\d+(?:,\d+)?\))?(?:\[\])?)(?=\s|$)/);
+      const typeMatch = rest.match(
+        /^("[^"]+"(?:\[\])?|DOUBLE PRECISION(?:\[\])?|[A-Z]+(?:\(\d+(?:,\d+)?\))?(?:\[\])?)(?=\s|,|$)/,
+      );
       const sqlType = typeMatch ? typeMatch[1]! : rest.split(" ")[0]!;
       columns.set(`${table}.${cm[1]}`, { type: sqlTypeToUdt(sqlType), nullable: !/NOT NULL/.test(rest) });
     }
@@ -167,6 +169,7 @@ function main() {
   const missingCols: string[] = [];
   const typeDiffs: string[] = [];
   const nullDiffs: string[] = [];
+  const listNotNull: string[] = [];
   for (const [key, exp] of expected.columns) {
     const l = live.get(key);
     if (!l) {
@@ -174,13 +177,18 @@ function main() {
       continue;
     }
     if (l.type !== exp.type) typeDiffs.push(`${key} (db ${l.type}, schema ${exp.type})`);
-    if (l.nullable !== exp.nullable) nullDiffs.push(`${key} (db ${l.nullable ? "NULL" : "NOT NULL"})`);
+    if (l.nullable !== exp.nullable) {
+      // Prisma emits scalar lists as nullable; a NOT NULL list column is stricter and never written as NULL.
+      if (exp.type.startsWith("_") && !l.nullable) listNotNull.push(key);
+      else nullDiffs.push(`${key} (db ${l.nullable ? "NULL" : "NOT NULL"})`);
+    }
   }
   const extraCols = [...live.keys()].filter((k) => !expected.columns.has(k) && expected.tables.has(k.split(".")[0]!));
   missingTables.length ? fail(`tables missing in DB: ${missingTables.join(", ")}`) : ok(`all ${expected.tables.size} tables present`);
   missingCols.length ? fail(`columns missing in DB: ${missingCols.join(", ")}`) : ok("no missing columns");
   typeDiffs.length ? fail(`column type differences: ${typeDiffs.join("; ")}`) : ok("column types match");
   nullDiffs.length ? fail(`nullability differences: ${nullDiffs.join("; ")}`) : ok("nullability matches");
+  if (listNotNull.length) warn(`list columns NOT NULL in DB (hand-written migration, compatible): ${listNotNull.join(", ")}`);
   if (extraTables.length) warn(`extra tables in DB (not managed by Prisma, untouched): ${extraTables.join(", ")}`);
   if (extraCols.length) warn(`extra columns in DB (untouched by migration): ${extraCols.join(", ")}`);
   const enumDiffs: string[] = [];
