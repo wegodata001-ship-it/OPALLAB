@@ -167,11 +167,13 @@ function PickSection({
         })}
         {options.length === 0 && (
           <p className={cn("text-center text-xs text-slate-400", field.gallery ? "col-span-2" : "col-span-3")}>
-            אין עדיין אפשרויות ברשימה{canManage ? " — הוסיפו דרך «ניהול»" : ""}. ניתן להזין ידנית.
+            {field.addLabel
+              ? `אין עדיין אפשרויות ברשימה${canManage ? " — הוסיפו בכפתור +" : ""}.`
+              : `אין עדיין אפשרויות ברשימה${canManage ? " — הוסיפו דרך «ניהול»" : ""}. ניתן להזין ידנית.`}
           </p>
         )}
       </div>
-      {!field.gallery && (
+      {!field.addLabel && (
         <input
           aria-label={`הזנה ידנית · ${field.shortLabel}`}
           value={manual}
@@ -202,6 +204,7 @@ function AddOptionPanel({
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const needsImage = Boolean(field.gallery);
 
   useEffect(() => {
     if (!preview) return;
@@ -217,18 +220,20 @@ function AddOptionPanel({
   async function submit() {
     if (busy) return;
     const label = name.trim();
-    if (!file) return setError("יש לבחור תמונה");
+    if (needsImage && !file) return setError("יש לבחור תמונה");
     if (!label) return setError("יש להזין שם");
     setBusy(true);
     setError(null);
     try {
-      const upload = await compressImageIfNeeded(file);
-      if (upload.size > ADD_IMAGE_MAX_BYTES) throw new Error("התמונה גדולה מדי (עד 4MB)");
       const form = new FormData();
       form.set("category", field.kind);
       form.set("label", label);
-      form.set("file", upload);
-      await readJson(await fetch("/api/order-catalog/with-image", { method: "POST", credentials: "include", body: form }));
+      if (needsImage && file) {
+        const upload = await compressImageIfNeeded(file);
+        if (upload.size > ADD_IMAGE_MAX_BYTES) throw new Error("התמונה גדולה מדי (עד 4MB)");
+        form.set("file", upload);
+      }
+      await readJson(await fetch("/api/order-catalog/pick-option", { method: "POST", credentials: "include", body: form }));
       await onAdded();
     } catch (err) {
       setError(err instanceof Error ? err.message : "השמירה נכשלה");
@@ -241,28 +246,31 @@ function AddOptionPanel({
     <div className="space-y-3 rounded-xl border border-opal-gold/40 bg-opal-gold/5 p-3">
       <p className="text-sm font-semibold text-slate-800">{field.addLabel}</p>
       {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</p>}
-      <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-slate-300 bg-white p-3 text-xs text-slate-500 hover:border-opal-gold/60">
-        {preview ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={preview} alt="" className="h-28 w-full rounded-lg object-contain" />
-        ) : (
-          <ImagePlus className="h-8 w-8 text-slate-300" />
-        )}
-        <span>{file ? "החלפת תמונה" : "בחירת תמונה מהמחשב או מהטלפון"}</span>
-        <input
-          type="file"
-          accept="image/jpeg,image/png,image/webp"
-          className="sr-only"
-          disabled={busy}
-          onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
-        />
-      </label>
+      {needsImage && (
+        <label className="flex cursor-pointer flex-col items-center gap-1.5 rounded-lg border-2 border-dashed border-slate-300 bg-white p-3 text-xs text-slate-500 hover:border-opal-gold/60">
+          {preview ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={preview} alt="" className="h-28 w-full rounded-lg object-contain" />
+          ) : (
+            <ImagePlus className="h-8 w-8 text-slate-300" />
+          )}
+          <span>{file ? "החלפת תמונה" : "בחירת תמונה מהמחשב או מהטלפון"}</span>
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="sr-only"
+            disabled={busy}
+            onChange={(e) => pickFile(e.target.files?.[0] ?? null)}
+          />
+        </label>
+      )}
       <input
         aria-label="שם הפריט"
         value={name}
         disabled={busy}
+        autoFocus={!needsImage}
         onChange={(e) => setName(e.target.value)}
-        placeholder="שם שיופיע מתחת לתמונה"
+        placeholder={needsImage ? "שם שיופיע מתחת לתמונה" : "שם"}
         maxLength={PRODUCTION_PICK_LABEL_MAX}
         className="h-9 w-full rounded-lg border bg-white px-2 text-sm"
         onKeyDown={(e) => {
@@ -273,7 +281,7 @@ function AddOptionPanel({
         }}
       />
       <div className="flex justify-center gap-2">
-        <Button type="button" size="sm" className="min-w-20" disabled={busy || !file || !name.trim()} onClick={() => void submit()}>
+        <Button type="button" size="sm" className="min-w-20" disabled={busy || (needsImage && !file) || !name.trim()} onClick={() => void submit()}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           שמור
         </Button>
@@ -400,7 +408,14 @@ export function ProductionStagePicks({
                 aria-label="הוספת פריט לרשימה"
                 aria-expanded={addMenuOpen}
                 title="הוספת פריט לרשימה"
-                onClick={() => setAddMenuOpen((v) => !v)}
+                onClick={() => {
+                  if (addable.length === 1) {
+                    setAddKind(addable[0].kind);
+                    setAddMenuOpen(false);
+                  } else {
+                    setAddMenuOpen((v) => !v);
+                  }
+                }}
                 className="flex h-8 w-8 items-center justify-center rounded-full border border-opal-gold/50 bg-white text-opal-gold shadow-sm hover:bg-opal-gold hover:text-white disabled:opacity-50"
               >
                 <Plus className="h-4 w-4" strokeWidth={2.5} />

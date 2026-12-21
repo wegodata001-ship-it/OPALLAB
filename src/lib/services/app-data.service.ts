@@ -98,6 +98,7 @@ import { logForbiddenAttempt } from "@/lib/rbac";
 import { hasStageCompletionRole } from "@/lib/workflow-permissions";
 import {
   isProductionPickCategory,
+  pickCategoryRequiresImage,
   PRODUCTION_PICK_LABEL_MAX,
   stageForPickCategory,
 } from "@/lib/workflow/production-picks";
@@ -2908,14 +2909,14 @@ export class AppDataService {
   }
 
   /**
-   * Create a production pick-list option together with its image. The image is uploaded first and the
-   * row is created only after a successful upload; if the insert fails the uploaded object is removed,
-   * so a failure never leaves a half-created option.
+   * Add an option to a production pick-list. Gallery lists require an image; designers are name-only.
+   * The image is uploaded first and the row is created only after a successful upload; if the insert
+   * fails the uploaded object is removed, so a failure never leaves a half-created option.
    */
-  async createOrderCatalogOptionWithImage(input: {
+  async createProductionPickOption(input: {
     category: OrderCatalogCategory;
     label: string;
-    file: { buffer: Buffer; mimeType: string; fileName: string };
+    file: { buffer: Buffer; mimeType: string; fileName: string } | null;
   }): Promise<OrderCatalogOption> {
     if (!isProductionPickCategory(input.category)) {
       throw new AppError("VALIDATION_ERROR", "קטגוריה לא נתמכת", 400);
@@ -2923,11 +2924,17 @@ export class AppDataService {
     const label = input.label.trim().replace(/\s+/g, " ");
     if (!label) throw new AppError("VALIDATION_ERROR", "יש להזין שם", 400);
     if (label.length > PRODUCTION_PICK_LABEL_MAX) throw new AppError("VALIDATION_ERROR", "השם ארוך מדי", 400);
-    const ext = CATALOG_IMAGE_TYPES[input.file.mimeType];
-    if (!ext) throw new AppError("VALIDATION_ERROR", "יש להעלות תמונה מסוג JPG, PNG או WEBP", 400);
-    if (input.file.buffer.byteLength === 0) throw new AppError("VALIDATION_ERROR", "קובץ התמונה ריק", 400);
-    if (input.file.buffer.byteLength > CATALOG_IMAGE_MAX_BYTES) {
-      throw new AppError("VALIDATION_ERROR", "גודל התמונה מוגבל ל-4MB", 400);
+    const needsImage = pickCategoryRequiresImage(input.category);
+    if (needsImage && !input.file) throw new AppError("VALIDATION_ERROR", "יש לבחור תמונה", 400);
+    if (!needsImage && input.file) throw new AppError("VALIDATION_ERROR", "ברשימה זו נשמר שם בלבד", 400);
+    let ext: string | null = null;
+    if (input.file) {
+      ext = CATALOG_IMAGE_TYPES[input.file.mimeType] ?? null;
+      if (!ext) throw new AppError("VALIDATION_ERROR", "יש להעלות תמונה מסוג JPG, PNG או WEBP", 400);
+      if (input.file.buffer.byteLength === 0) throw new AppError("VALIDATION_ERROR", "קובץ התמונה ריק", 400);
+      if (input.file.buffer.byteLength > CATALOG_IMAGE_MAX_BYTES) {
+        throw new AppError("VALIDATION_ERROR", "גודל התמונה מוגבל ל-4MB", 400);
+      }
     }
 
     const normalized = normalizeCatalogLabel(label);
@@ -2954,8 +2961,10 @@ export class AppDataService {
     });
 
     const id = `c${randomUUID().replace(/-/g, "")}`;
-    const imagePath = buildInventoryImagePath(`catalog/${id}`, `${Date.now()}.${ext}`);
-    await uploadFile(STORAGE_BUCKETS.INVENTORY_IMAGES, imagePath, input.file.buffer, input.file.mimeType);
+    const imagePath = input.file ? buildInventoryImagePath(`catalog/${id}`, `${Date.now()}.${ext}`) : null;
+    if (input.file && imagePath) {
+      await uploadFile(STORAGE_BUCKETS.INVENTORY_IMAGES, imagePath, input.file.buffer, input.file.mimeType);
+    }
     try {
       const row = await prisma.orderCatalogOption.create({
         data: {
@@ -2973,7 +2982,7 @@ export class AppDataService {
       await signCatalogImages([mapped]);
       return mapped;
     } catch (error) {
-      await deleteFile(STORAGE_BUCKETS.INVENTORY_IMAGES, imagePath).catch(() => undefined);
+      if (imagePath) await deleteFile(STORAGE_BUCKETS.INVENTORY_IMAGES, imagePath).catch(() => undefined);
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         throw new AppError("CONFLICT", `«${label}» כבר קיים ברשימה`, 409);
       }
