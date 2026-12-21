@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Settings2, X } from "lucide-react";
+import { Check, ImageOff, Loader2, Settings2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { CatalogManageModal } from "@/components/orders/catalog-manage-modal";
@@ -108,9 +108,44 @@ function PickSection({
           )}
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2">
+      <div className={cn("grid gap-2", field.gallery ? "grid-cols-2" : "grid-cols-3")}>
         {options.map((option) => {
           const on = draft?.optionId === option.id;
+          if (field.gallery) {
+            return (
+              <button
+                key={option.id}
+                type="button"
+                disabled={busy}
+                aria-pressed={on}
+                onClick={() => onDraft(on ? draftFromSelection(selection) : { optionId: option.id })}
+                className={cn(
+                  "relative flex flex-col items-center gap-1.5 rounded-xl border-2 bg-white p-2 transition-all disabled:opacity-50",
+                  on
+                    ? "border-opal-gold bg-opal-gold/10 shadow-sm ring-2 ring-opal-gold/40"
+                    : "border-slate-200 hover:border-slate-300 hover:shadow-sm",
+                )}
+                title={option.description || option.label}
+              >
+                {on && (
+                  <span className="absolute left-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-opal-gold text-white">
+                    <Check className="h-3 w-3" strokeWidth={3} />
+                  </span>
+                )}
+                {option.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={option.imageUrl} alt={option.label} className="h-28 w-full rounded-lg bg-white object-contain" />
+                ) : (
+                  <span className="flex h-28 w-full items-center justify-center rounded-lg bg-slate-50 text-slate-300">
+                    <ImageOff className="h-6 w-6" />
+                  </span>
+                )}
+                <span className="w-full text-center text-[11px] font-medium leading-tight text-slate-700" dir="auto">
+                  {option.label}
+                </span>
+              </button>
+            );
+          }
           return (
             <button
               key={option.id}
@@ -129,7 +164,7 @@ function PickSection({
           );
         })}
         {options.length === 0 && (
-          <p className="col-span-3 text-center text-xs text-slate-400">
+          <p className={cn("text-center text-xs text-slate-400", field.gallery ? "col-span-2" : "col-span-3")}>
             אין עדיין אפשרויות ברשימה{canManage ? " — הוסיפו דרך «ניהול»" : ""}. ניתן להזין ידנית.
           </p>
         )}
