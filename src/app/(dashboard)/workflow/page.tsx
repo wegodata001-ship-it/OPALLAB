@@ -19,7 +19,7 @@ import { matchesOrderSearch, ORDER_SEARCH_PLACEHOLDER } from "@/lib/orders/order
 import { formatPatientDisplay } from "@/lib/orders/patient-id";
 import type { DateRange, OrderWithRelations } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { filterByDateRange } from "@/lib/date-filter";
 import {
   PRODUCTION_STAGES,
@@ -32,8 +32,6 @@ import {
   isStageCompletionAdmin,
 } from "@/lib/workflow-permissions";
 import { OrderHistoryButton } from "@/components/orders/order-history-modal";
-import { MaterialStageUses } from "@/components/workflow/MaterialStageUses";
-import { isMaterialStage, type MaterialUseView } from "@/lib/workflow/material-usage-shared";
 import { isSystemAdminUser } from "@/lib/user-roles";
 import { shippingLog } from "@/lib/shipping/action-log";
 
@@ -46,18 +44,7 @@ export default function WorkflowPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [confirmOrder, setConfirmOrder] = useState<OrderWithRelations | null>(null);
-  const [materialUses, setMaterialUses] = useState<MaterialUseView[]>([]);
   const lockRef = useRef<Set<string>>(new Set());
-
-  const reloadMaterialUses = useCallback(async () => {
-    const response = await fetch("/api/workflow/materials", { credentials: "include" });
-    const body = await response.json().catch(() => null);
-    if (response.ok && body?.success) setMaterialUses(body.data as MaterialUseView[]);
-  }, []);
-
-  useEffect(() => {
-    void reloadMaterialUses();
-  }, [reloadMaterialUses]);
 
   const runStageAction = useCallback(
     async (key: string, fn: () => Promise<void>) => {
@@ -346,17 +333,6 @@ export default function WorkflowPage() {
                             selections={order.productionSelections ?? []}
                             canRecord={hasStageCompletionRole(currentUser, stage.status)}
                             onChanged={refreshQuiet}
-                          />
-                        )}
-                        {isMaterialStage(stage.status) && (
-                          <MaterialStageUses
-                            orderId={order.id}
-                            stage={stage.status}
-                            canRecord={
-                              stage.status !== "DESIGN" && hasStageCompletionRole(currentUser, stage.status)
-                            }
-                            uses={materialUses.filter((use) => use.orderId === order.id && use.stage === stage.status)}
-                            onChanged={() => void reloadMaterialUses()}
                           />
                         )}
                       </div>

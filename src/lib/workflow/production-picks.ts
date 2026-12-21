@@ -15,12 +15,19 @@ export const STAGE_PICK_FIELDS: Record<ProductionPickStage, ProductionPickField[
   DESIGN: [{ kind: "DESIGNER", prompt: "בחר שם מעצב", shortLabel: "מעצב" }],
   PRINTING_3D: [
     { kind: "PRINTER", prompt: "בחר מדפסת", shortLabel: "מדפסת" },
-    { kind: "PRINT_MATERIAL", prompt: "בחר חומר ששימש בהדפסה", shortLabel: "חומר" },
+    { kind: "PRINT_MATERIAL", prompt: "בחר חומר הדפסה", shortLabel: "חומר" },
   ],
   MILLING: [
-    { kind: "MILLING_MATERIAL", prompt: "בחר חומר", shortLabel: "חומר" },
     { kind: "MILLING_MACHINE", prompt: "בחר מחרטה", shortLabel: "מחרטה" },
+    { kind: "MILLING_MATERIAL", prompt: "בחר חומר חריטה", shortLabel: "חומר" },
   ],
+};
+
+/** Single button / dialog title per stage; all of the stage's picks are chosen in one dialog. */
+export const STAGE_PICK_PROMPT: Record<ProductionPickStage, string> = {
+  DESIGN: "בחר שם מעצב",
+  PRINTING_3D: "בחר מדפסת וחומר",
+  MILLING: "בחר מחרטה וחומר",
 };
 
 export const PRODUCTION_PICK_CATEGORIES: ProductionPickCategory[] = [
