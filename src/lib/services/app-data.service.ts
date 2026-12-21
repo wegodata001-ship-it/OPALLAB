@@ -102,6 +102,20 @@ import {
   stageForPickCategory,
 } from "@/lib/workflow/production-picks";
 import type { OrderProductionSelection, ProductionPickCategory } from "@/lib/types";
+import { randomUUID } from "node:crypto";
+
+const CATALOG_IMAGE_TYPES: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+/** Stays below Vercel's ~4.5MB request body limit. */
+const CATALOG_IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Case-, space- and punctuation-insensitive form used to detect duplicate option names. */
+function normalizeCatalogLabel(label: string): string {
+  return label.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
 
 export interface OrderSearchResult {
   id: string;
@@ -2891,6 +2905,80 @@ export class AppDataService {
       },
     });
     return mapOrderCatalogOption(row);
+  }
+
+  /**
+   * Create a production pick-list option together with its image. The image is uploaded first and the
+   * row is created only after a successful upload; if the insert fails the uploaded object is removed,
+   * so a failure never leaves a half-created option.
+   */
+  async createOrderCatalogOptionWithImage(input: {
+    category: OrderCatalogCategory;
+    label: string;
+    file: { buffer: Buffer; mimeType: string; fileName: string };
+  }): Promise<OrderCatalogOption> {
+    if (!isProductionPickCategory(input.category)) {
+      throw new AppError("VALIDATION_ERROR", "קטגוריה לא נתמכת", 400);
+    }
+    const label = input.label.trim().replace(/\s+/g, " ");
+    if (!label) throw new AppError("VALIDATION_ERROR", "יש להזין שם", 400);
+    if (label.length > PRODUCTION_PICK_LABEL_MAX) throw new AppError("VALIDATION_ERROR", "השם ארוך מדי", 400);
+    const ext = CATALOG_IMAGE_TYPES[input.file.mimeType];
+    if (!ext) throw new AppError("VALIDATION_ERROR", "יש להעלות תמונה מסוג JPG, PNG או WEBP", 400);
+    if (input.file.buffer.byteLength === 0) throw new AppError("VALIDATION_ERROR", "קובץ התמונה ריק", 400);
+    if (input.file.buffer.byteLength > CATALOG_IMAGE_MAX_BYTES) {
+      throw new AppError("VALIDATION_ERROR", "גודל התמונה מוגבל ל-4MB", 400);
+    }
+
+    const normalized = normalizeCatalogLabel(label);
+    const siblings = await prisma.orderCatalogOption.findMany({
+      where: { category: input.category },
+      select: { label: true, isActive: true },
+    });
+    const clash = siblings.find((o) => normalizeCatalogLabel(o.label) === normalized);
+    if (clash) {
+      throw new AppError(
+        "CONFLICT",
+        clash.isActive ? `«${clash.label}» כבר קיים ברשימה` : `«${clash.label}» כבר קיים ברשימה (מוסתר) — ניתן להציג אותו דרך «ניהול»`,
+        409,
+      );
+    }
+
+    let code = slugifyCatalogCode(label).toUpperCase();
+    if (await prisma.orderCatalogOption.findUnique({ where: { category_code: { category: input.category, code } } })) {
+      code = `${code}_${Date.now().toString(36).toUpperCase()}`;
+    }
+    const maxSort = await prisma.orderCatalogOption.aggregate({
+      where: { category: input.category },
+      _max: { sortOrder: true },
+    });
+
+    const id = `c${randomUUID().replace(/-/g, "")}`;
+    const imagePath = buildInventoryImagePath(`catalog/${id}`, `${Date.now()}.${ext}`);
+    await uploadFile(STORAGE_BUCKETS.INVENTORY_IMAGES, imagePath, input.file.buffer, input.file.mimeType);
+    try {
+      const row = await prisma.orderCatalogOption.create({
+        data: {
+          id,
+          category: input.category,
+          code,
+          label,
+          imagePath,
+          sortOrder: (maxSort._max.sortOrder ?? 0) + 10,
+          isActive: true,
+          isSystem: false,
+        },
+      });
+      const mapped = mapOrderCatalogOption(row);
+      await signCatalogImages([mapped]);
+      return mapped;
+    } catch (error) {
+      await deleteFile(STORAGE_BUCKETS.INVENTORY_IMAGES, imagePath).catch(() => undefined);
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        throw new AppError("CONFLICT", `«${label}» כבר קיים ברשימה`, 409);
+      }
+      throw error;
+    }
   }
 
   /** Attach (or clear) an image on a catalog option. Old object is left in Storage for history. */
