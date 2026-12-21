@@ -94,7 +94,10 @@ async function ensureAdmin() {
   });
 }
 
+import { requireUnsafeOptIn } from "./require-unsafe-opt-in";
+
 async function main() {
+  requireUnsafeOptIn("reset-admin-only");
   console.log("=== OPAL LAB — Reset to admin only ===\n");
 
   const existing = await prisma.user.findMany({

@@ -7,6 +7,7 @@ import { ensureDeliveryNotePdf } from "@/lib/shipping/delivery-note-pdf";
 import { normalizeWhatsAppPhone } from "@/lib/shipping/phone";
 import {
   buildDeliveryReadyWhatsAppMessage,
+  buildPublicDeliveryPdfPath,
   buildPublicDeliveryPdfUrl,
   buildWaMeUrl,
 } from "@/lib/shipping/whatsapp-message";
@@ -81,7 +82,7 @@ export async function POST(
     }
 
     // Verify the public app route can serve the PDF before opening WhatsApp
-    const relative = `/files/orders/${encodeURIComponent(`${ensured.serialNumber}.pdf`)}`;
+    const relative = buildPublicDeliveryPdfPath(ensured.serialNumber);
     const localProbe = await fetch(new URL(relative, request.url), {
       method: "GET",
       cache: "no-store",

@@ -19,7 +19,10 @@ const TARGETS: Array<{ username: string; note: string }> = [
   { username: "drhamad", note: "רופא" },
 ];
 
+import { requireUnsafeOptIn } from "./require-unsafe-opt-in";
+
 async function main() {
+  requireUnsafeOptIn("reset-demo-passwords");
   const hash = await hashPassword(PASSWORD);
   console.log("Resetting passwords to:", PASSWORD);
 

@@ -103,9 +103,29 @@ import { writeAuditLog } from "@/lib/audit-log";
 import { createAuthUser, deleteAuthUser, updateAuthUser } from "@/lib/supabase/auth-admin";
 import { normalizeUserRoles, primaryRole, isSystemAdminUser, isDoctorUser, canDeleteOrders } from "@/lib/user-roles";
 import { assertUserCanBeDeleted } from "@/lib/people/protected-users";
+import { assertPasswordPolicy } from "@/lib/auth/password-policy";
 import { uploadAudit } from "@/lib/orders/upload-audit";
 import { normalizeSplintTypeIds, primarySplintTypeId, syncWorkTypesWithSplint } from "@/lib/orders/splint-types";
 import type { AuditLogEntry, Warehouse } from "@/lib/types";
+
+function isDoctorOnlyActor(actor: User | null | undefined): actor is User {
+  return Boolean(actor && isDoctorUser(actor) && !isSystemAdminUser(actor));
+}
+
+/** Doctors never set prices — the server recomputes from the doctor's price book. */
+function withoutClientPricing<T extends CreateOrderInput | UpdateOrderInput>(input: T): T {
+  return {
+    ...input,
+    totalPrice: undefined,
+    calculatedPrice: undefined,
+    priceLines: undefined,
+    priceUnit: undefined,
+    priceQuantity: undefined,
+    priceManuallyEdited: undefined,
+    pricePerJaw: undefined,
+    jawCount: undefined,
+  } as T;
+}
 
 function resolveOrderBridgeGroups(
   _selectedTeeth: number[] | undefined,
@@ -444,11 +464,12 @@ export class AppDataService {
     return filterSnapshotForUser(snapshot, user);
   }
 
-  async createOrder(input: CreateOrderInput, userId: string): Promise<Order> {
+  async createOrder(rawInput: CreateOrderInput, userId: string): Promise<Order> {
     const now = new Date();
+    const actor = await this.getUserById(userId);
+    const input = isDoctorOnlyActor(actor) ? withoutClientPricing(rawInput) : rawInput;
     const patientName = input.patientName?.trim() || "לא צוין";
     const doctorName = input.doctorName?.trim() || "לא צוין";
-    const actor = await this.getUserById(userId);
 
     return prisma.$transaction(async (tx) => {
       let doctorId = input.doctorId;
@@ -679,11 +700,20 @@ export class AppDataService {
   }
 
   /** Persist form fields on a draft without finalizing. */
-  async updateDraftOrder(input: UpdateOrderInput, userId: string): Promise<Order> {
-    const order = await prisma.order.findUnique({ where: { id: input.orderId } });
+  async updateDraftOrder(rawInput: UpdateOrderInput, userId: string): Promise<Order> {
+    const order = await prisma.order.findUnique({ where: { id: rawInput.orderId } });
     if (!order) throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
     if (order.status !== "DRAFT") {
       throw new AppError("VALIDATION_ERROR", "ניתן לעדכן טיוטה בלבד", 400);
+    }
+    let input = rawInput;
+    const actor = await this.getUserById(userId);
+    if (isDoctorOnlyActor(actor)) {
+      const linked = await prisma.doctor.findFirst({ where: { userId } });
+      if (!linked || order.doctorId !== linked.id) {
+        throw new AppError("FORBIDDEN", "אין גישה לטיוטה זו", 403);
+      }
+      input = { ...withoutClientPricing(rawInput), doctorId: linked.id, doctorName: undefined };
     }
     await this.updateOrder(input, userId);
     const updated = await prisma.order.findUniqueOrThrow({ where: { id: input.orderId } });
@@ -693,9 +723,10 @@ export class AppDataService {
   /**
    * Convert a draft into a real order. Existing uploaded files stay attached.
    */
-  async finalizeDraftOrder(input: CreateOrderInput & { orderId: string }, userId: string): Promise<Order> {
+  async finalizeDraftOrder(rawInput: CreateOrderInput & { orderId: string }, userId: string): Promise<Order> {
     const now = new Date();
     const actor = await this.getUserById(userId);
+    const input = isDoctorOnlyActor(actor) ? withoutClientPricing(rawInput) : rawInput;
 
     const fileCountBefore = await prisma.orderFile.count({
       where: { orderId: input.orderId, isCurrent: true },
@@ -723,6 +754,9 @@ export class AppDataService {
       if (actor && isDoctorUser(actor) && !isSystemAdminUser(actor)) {
         const linked = await tx.doctor.findFirst({ where: { userId } });
         if (!linked) throw new AppError("FORBIDDEN", "לא נמצא פרופיל רופא מקושר", 403);
+        if (existing.doctorId && existing.doctorId !== linked.id) {
+          throw new AppError("FORBIDDEN", "אין גישה לטיוטה זו", 403);
+        }
         doctorId = linked.id;
       }
 
@@ -3005,6 +3039,7 @@ export class AppDataService {
   async addUser(user: Omit<User, "id" | "createdAt" | "updatedAt">, actorId?: string): Promise<User> {
     const roles = normalizeUserRoles(user.roles?.length ? user.roles : [user.role]);
     const role = primaryRole(roles);
+    assertPasswordPolicy(user.password ?? "");
     const hashed = await hashPassword(user.password);
     let authUserId: string | null = null;
     try {
@@ -3089,6 +3124,7 @@ export class AppDataService {
     }
 
     if (updates.password?.trim()) {
+      assertPasswordPolicy(updates.password);
       data.password = await hashPassword(updates.password);
       if (existing.authUserId) {
         await updateAuthUser(existing.authUserId, { password: updates.password });
@@ -3129,6 +3165,7 @@ export class AppDataService {
     if (!username) throw new AppError("VALIDATION_ERROR", "שם משתמש חובה", 400);
     if (!email) throw new AppError("VALIDATION_ERROR", "אימייל חובה", 400);
     if (!password?.trim()) throw new AppError("VALIDATION_ERROR", "סיסמה חובה", 400);
+    assertPasswordPolicy(password);
     if (input.confirmPassword !== undefined && password !== input.confirmPassword) {
       throw new AppError("VALIDATION_ERROR", "אימות הסיסמה אינו תואם", 400);
     }
@@ -3253,6 +3290,7 @@ export class AppDataService {
       const username = input.username.trim();
       const email = input.email.trim();
       const password = input.password;
+      assertPasswordPolicy(password);
 
       const duplicate = await prisma.user.findFirst({
         where: { OR: [{ username }, { email }] },

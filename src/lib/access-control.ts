@@ -30,6 +30,58 @@ export function buildOrderWhereForUser(
   return { id: { in: [] } };
 }
 
+const EMPTY_LAB_SETTINGS: AppDataSnapshot["labSettings"] = {
+  labLatitude: null,
+  labLongitude: null,
+  geofenceRadiusMeters: null,
+  gateToken: null,
+};
+
+/** Name/colour only — strips salary, contact, NFC and auth ids. */
+export function redactUser(user: User): User {
+  return {
+    id: user.id,
+    username: "",
+    password: "",
+    email: "",
+    name: user.name,
+    phone: null,
+    role: user.role,
+    roles: user.roles,
+    authUserId: null,
+    nfcTagId: null,
+    address: null,
+    salary: null,
+    salaryType: null,
+    hourlyRate: null,
+    color: user.color,
+    isActive: user.isActive,
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
+  };
+}
+
+type SnapshotOrder = AppDataSnapshot["orders"][number];
+
+function redactOrderStaff(order: SnapshotOrder): SnapshotOrder {
+  return {
+    ...order,
+    assignedDesigner: order.assignedDesigner ? redactUser(order.assignedDesigner) : null,
+    processingEmployee: order.processingEmployee ? redactUser(order.processingEmployee) : null,
+    finishEmployee: order.finishEmployee ? redactUser(order.finishEmployee) : null,
+  };
+}
+
+/** Doctor view: no staff identities. */
+function doctorSafeOrder(order: SnapshotOrder): SnapshotOrder {
+  return {
+    ...order,
+    assignedDesigner: null,
+    processingEmployee: null,
+    finishEmployee: null,
+  };
+}
+
 export function filterSnapshotForUser(snapshot: AppDataSnapshot, user: User): AppDataSnapshot {
   if (isAssistantOnlyUser(user) || (userHasRole(user, "ASSISTANT") && !canAccessModule(user, "dashboard"))) {
     const me = snapshot.users.find((u) => u.id === user.id);
@@ -45,7 +97,7 @@ export function filterSnapshotForUser(snapshot: AppDataSnapshot, user: User): Ap
       movements: [],
       shipments: [],
       attendance: [],
-      labSettings: { labLatitude: null, labLongitude: null, geofenceRadiusMeters: null, gateToken: null },
+      labSettings: EMPTY_LAB_SETTINGS,
       warehouses: [],
       auditLogs: [],
       splintTypes: [],
@@ -67,7 +119,7 @@ export function filterSnapshotForUser(snapshot: AppDataSnapshot, user: User): Ap
         ? snapshot.payments.filter((p) => p.doctorId === doctorId)
         : [],
       orders: doctorId
-        ? snapshot.orders.filter((o) => o.doctorId === doctorId)
+        ? snapshot.orders.filter((o) => o.doctorId === doctorId).map(doctorSafeOrder)
         : [],
       shipments: doctorId
         ? snapshot.shipments.filter((s) =>
@@ -75,7 +127,7 @@ export function filterSnapshotForUser(snapshot: AppDataSnapshot, user: User): Ap
           )
         : [],
       attendance: [],
-      labSettings: snapshot.labSettings,
+      labSettings: EMPTY_LAB_SETTINGS,
       doctors: doctorId
         ? snapshot.doctors.filter((d) => d.id === doctorId)
         : [],
@@ -92,7 +144,8 @@ export function filterSnapshotForUser(snapshot: AppDataSnapshot, user: User): Ap
   if (!canAccessModule(user, "settings")) {
     filtered.users = [];
     filtered.couriers = [];
-    filtered.labSettings = snapshot.labSettings;
+    filtered.labSettings = EMPTY_LAB_SETTINGS;
+    filtered.orders = snapshot.orders.map(redactOrderStaff);
   }
 
   if (!canAccessModule(user, "inventory")) {

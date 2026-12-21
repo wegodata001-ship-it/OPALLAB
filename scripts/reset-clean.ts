@@ -125,7 +125,10 @@ async function createUserWithAuth(input: {
   });
 }
 
+import { requireUnsafeOptIn } from "./require-unsafe-opt-in";
+
 async function main() {
+  requireUnsafeOptIn("reset-clean");
   console.log("מוחק את כל הנתונים...");
   await wipeAllData();
 

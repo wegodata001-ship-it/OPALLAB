@@ -35,7 +35,7 @@ export default function SettingsPage() {
   const [doctorModal, setDoctorModal] = useState<null | { mode: "create" } | { mode: "edit"; doctor: Doctor }>(null);
 
   const [newEmp, setNewEmp] = useState({
-    username: "", password: "1234", name: "", phone: "", email: "",
+    username: "", password: "", name: "", phone: "", email: "",
     roles: ["DESIGNER"] as UserRole[],
     address: "", salary: "", salaryType: "MONTHLY" as SalaryType, hourlyRate: "", color: "#3b82f6",
   });
@@ -53,6 +53,7 @@ export default function SettingsPage() {
   const [editCourierForm, setEditCourierForm] = useState({ name: "", phone: "", address: "", isActive: true });
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [addEmpError, setAddEmpError] = useState<string | null>(null);
 
   const employees = users.filter((u) => !getUserRoles(u).includes("DOCTOR"));
 
@@ -94,12 +95,21 @@ export default function SettingsPage() {
   };
 
   const handleAddEmployee = async () => {
+    setAddEmpError(null);
+    try {
+      await submitNewEmployee();
+    } catch (e) {
+      setAddEmpError(e instanceof Error ? e.message : "הוספת העובד נכשלה");
+    }
+  };
+
+  const submitNewEmployee = async () => {
     const username = newEmp.username.trim() || `emp_${Date.now()}`;
     const name = newEmp.name.trim() || "עובד חדש";
     const roles = newEmp.roles.length ? newEmp.roles : ["DESIGNER" as UserRole];
     await addUser({
       username,
-      password: newEmp.password || "1234",
+      password: newEmp.password,
       email: newEmp.email.trim() || `${username}@opallab.co.il`,
       name,
       phone: newEmp.phone,
@@ -114,7 +124,7 @@ export default function SettingsPage() {
       isActive: true,
     });
     setNewEmp({
-      username: "", password: "1234", name: "", phone: "", email: "",
+      username: "", password: "", name: "", phone: "", email: "",
       roles: ["DESIGNER"], address: "", salary: "", salaryType: "MONTHLY", hourlyRate: "", color: "#3b82f6",
     });
   };
@@ -175,7 +185,7 @@ export default function SettingsPage() {
                 <div><Label>שם</Label><Input value={newEmp.name} onChange={(e) => setNewEmp({ ...newEmp, name: e.target.value })} /></div>
                 <div><Label>שם משתמש</Label><Input value={newEmp.username} onChange={(e) => setNewEmp({ ...newEmp, username: e.target.value })} /></div>
                 <div><Label>אימייל</Label><Input value={newEmp.email} onChange={(e) => setNewEmp({ ...newEmp, email: e.target.value })} /></div>
-                <div><Label>סיסמה</Label><Input value={newEmp.password} onChange={(e) => setNewEmp({ ...newEmp, password: e.target.value })} /></div>
+                <div><Label>סיסמה (לפחות 8 תווים)</Label><Input type="password" autoComplete="new-password" value={newEmp.password} onChange={(e) => setNewEmp({ ...newEmp, password: e.target.value })} /></div>
                 <div><Label>טלפון</Label><Input value={newEmp.phone} onChange={(e) => setNewEmp({ ...newEmp, phone: e.target.value })} /></div>
                 <div><Label>כתובת</Label><Input value={newEmp.address} onChange={(e) => setNewEmp({ ...newEmp, address: e.target.value })} /></div>
               </div>
@@ -199,6 +209,7 @@ export default function SettingsPage() {
                   <input type="color" value={newEmp.color} onChange={(e) => setNewEmp({ ...newEmp, color: e.target.value })} className="h-10 w-full rounded" />
                 </div>
               </div>
+              {addEmpError && <p className="text-sm text-red-600">{addEmpError}</p>}
               <Button onClick={() => void handleAddEmployee()}>הוספה</Button>
             </CardContent>
           </Card>

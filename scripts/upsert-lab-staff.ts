@@ -44,7 +44,10 @@ const STAFF: Array<{
   },
 ];
 
+import { requireUnsafeOptIn } from "./require-unsafe-opt-in";
+
 async function main() {
+  requireUnsafeOptIn("upsert-lab-staff");
   const password = await hashPassword("1234");
   console.log("=== Upserting lab staff ===\n");
 

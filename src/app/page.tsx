@@ -46,8 +46,8 @@ export default function LoginPage() {
       } else {
         setError("שם משתמש או סיסמה שגויים");
       }
-    } catch {
-      setError("שם משתמש או סיסמה שגויים");
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : "שם משתמש או סיסמה שגויים");
     }
   };
 
@@ -93,16 +93,6 @@ export default function LoginPage() {
               {error && <p className="text-sm text-red-600">{error}</p>}
               <Button type="submit" size="lg" className="w-full">כניסה</Button>
             </form>
-
-            <div className="mt-6 pt-6 border-t border-slate-100">
-              <p className="text-xs text-slate-400 mb-2">חשבונות לדוגמה (סיסמה: 1234)</p>
-              <div className="grid grid-cols-2 gap-1 text-xs text-slate-500">
-                <span>admin — מנהל</span>
-                <span>sara — מזכירות</span>
-                <span>mohamed — מעצב</span>
-                <span>drmansour — רופא</span>
-              </div>
-            </div>
           </div>
 
           <p className="text-center text-xs text-slate-400 mt-6">

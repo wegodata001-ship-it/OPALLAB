@@ -12,6 +12,7 @@ const PATH_MODULE: Record<string, AppModule> = {
   "/orders": "orders",
   "/calendar": "calendar",
   "/workflow": "workflow",
+  "/viewer-v2": "orders",
   "/inventory": "inventory",
   "/accounts": "accounts",
   "/shipping": "shipping",

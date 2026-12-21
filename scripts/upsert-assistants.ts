@@ -25,7 +25,10 @@ const ASSISTANTS: Array<{
   },
 ];
 
+import { requireUnsafeOptIn } from "./require-unsafe-opt-in";
+
 async function main() {
+  requireUnsafeOptIn("upsert-assistants");
   const password = await hashPassword(PASSWORD);
   console.log("Upserting ASSISTANT users (password:", PASSWORD + ")");
 
