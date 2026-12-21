@@ -10,6 +10,7 @@ import { useApp } from "@/providers/AppProvider";
 import { isPrimarySystemUser } from "@/lib/people/protected-users";
 import { USER_ROLE_LABELS, SALARY_TYPE_LABELS } from "@/lib/constants/labels";
 import type { Courier, Doctor, SalaryType, User, UserRole } from "@/lib/types";
+import { CourierLoginButton, useCourierLogins } from "@/components/settings/courier-login-modal";
 import { cn } from "@/lib/utils";
 import { RoleMultiSelect } from "@/components/settings/role-multi-select";
 import { DoctorFormModal } from "@/components/settings/doctor-form-modal";
@@ -32,6 +33,7 @@ export default function SettingsPage() {
   } = useApp();
 
   const [tab, setTab] = useState<"employees" | "doctors" | "couriers" | "splints">("employees");
+  const courierLogins = useCourierLogins(tab === "couriers");
   const [doctorModal, setDoctorModal] = useState<null | { mode: "create" } | { mode: "edit"; doctor: Doctor }>(null);
 
   const [newEmp, setNewEmp] = useState({
@@ -55,7 +57,10 @@ export default function SettingsPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [addEmpError, setAddEmpError] = useState<string | null>(null);
 
-  const employees = users.filter((u) => !getUserRoles(u).includes("DOCTOR"));
+  const employees = users.filter((u) => {
+    const roles = getUserRoles(u);
+    return !roles.includes("DOCTOR") && !roles.includes("COURIER");
+  });
 
   const canDeleteUser = (user: User) => {
     if (!currentUser) return false;
@@ -342,7 +347,7 @@ export default function SettingsPage() {
                   <tr className="border-b text-slate-500 text-right">
                     <th className="p-2 font-medium">שליח</th>
                     <th className="p-2 font-medium hidden sm:table-cell">פרטים</th>
-                    <th className="p-2 font-medium w-28">פעולות</th>
+                    <th className="p-2 font-medium w-36">פעולות</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -352,6 +357,7 @@ export default function SettingsPage() {
                       <td className="p-2 text-slate-500 hidden sm:table-cell">{c.phone} · {c.address}</td>
                       <td className="p-2">
                         <div className="flex gap-1">
+                          <CourierLoginButton courier={c} login={courierLogins.logins[c.id]} onSaved={courierLogins.reload} />
                           <Button size="sm" variant="outline" onClick={() => openEditCourier(c)} title="עריכה">
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>

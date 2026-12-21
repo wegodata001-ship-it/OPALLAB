@@ -1,6 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
+import { Input } from "@/components/ui/input";
+import { DoctorOrderProgress } from "@/components/portal/doctor-order-progress";
+import { matchesOrderSearch } from "@/lib/orders/order-search";
+import { formatPatientDisplay } from "@/lib/orders/patient-id";
+import { buildMonthlyLedger, formatMonthLabel, signedLedgerAmount } from "@/lib/accounts/doctor-monthly-ledger";
 import { useApp } from "@/providers/AppProvider";
 import { Header } from "@/components/layout/sidebar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,24 +15,36 @@ import { ExportActions } from "@/components/shared/export-actions";
 import { DoctorOrderForm } from "@/components/portal/doctor-order-form";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { cn } from "@/lib/utils";
-import { ORDER_STATUS_LABELS, PAYMENT_STATUS_LABELS, PAYMENT_METHOD_LABELS } from "@/lib/constants/labels";
+import {
+  ORDER_STATUS_LABELS,
+  PAYMENT_STATUS_LABELS,
+  PAYMENT_METHOD_LABELS,
+  TRANSACTION_TYPE_LABELS,
+} from "@/lib/constants/labels";
 import { catalogLabel } from "@/lib/orders/order-catalog";
-import { Stethoscope, CreditCard, Package, ChevronDown, ChevronUp, Plus } from "lucide-react";
+import { Stethoscope, CreditCard, Package, ChevronDown, ChevronUp, Plus, Search } from "lucide-react";
 
 export default function DoctorPortalPage() {
   const { currentUser, getDoctorForUser, getOrdersByDoctor, payments, orderCatalog } = useApp();
   const [tab, setTab] = useState<"orders" | "new" | "ledger">("orders");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [savedSerial, setSavedSerial] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [openMonth, setOpenMonth] = useState<string | null>(null);
 
   const doctor = currentUser ? getDoctorForUser(currentUser.id) : null;
   const doctorId = doctor?.id;
   const myOrders = doctorId ? getOrdersByDoctor(doctorId) : [];
-  const activeOrders = myOrders.filter((o) => !["DELIVERED", "CANCELLED"].includes(o.status));
-  const completedOrders = myOrders.filter((o) => o.status === "DELIVERED");
+  const searchedOrders = myOrders.filter((o) => matchesOrderSearch(o, search));
+  const activeOrders = searchedOrders.filter((o) => !["SHIPPED", "DELIVERED", "CANCELLED"].includes(o.status));
+  const completedOrders = searchedOrders.filter((o) => o.status === "SHIPPED" || o.status === "DELIVERED");
+  const activeCount = myOrders.filter((o) => !["SHIPPED", "DELIVERED", "CANCELLED"].includes(o.status)).length;
+  const completedCount = myOrders.filter((o) => o.status === "SHIPPED" || o.status === "DELIVERED").length;
   const doctorPayments = doctorId
     ? payments.filter((p) => p.doctorId === doctorId).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     : [];
+  const monthly = doctor ? buildMonthlyLedger(doctorPayments, doctor.balance) : [];
+  const outstanding = doctor && doctor.balance < 0 ? -doctor.balance : 0;
 
   if (!doctor) {
     return (
@@ -65,7 +82,7 @@ export default function DoctorPortalPage() {
           <CardContent className="flex items-center gap-3 p-4">
             <Package className="h-8 w-8 text-blue-500" />
             <div>
-              <p className="text-2xl font-bold">{activeOrders.length}</p>
+              <p className="text-2xl font-bold">{activeCount}</p>
               <p className="text-xs text-slate-500">עבודות בטיפול</p>
             </div>
           </CardContent>
@@ -85,8 +102,8 @@ export default function DoctorPortalPage() {
           <CardContent className="flex items-center gap-3 p-4">
             <Stethoscope className="h-8 w-8 text-emerald-500" />
             <div>
-              <p className="text-2xl font-bold">{completedOrders.length}</p>
-              <p className="text-xs text-slate-500">הושלמו ונמסרו</p>
+              <p className="text-2xl font-bold">{completedCount}</p>
+              <p className="text-xs text-slate-500">הושלמו ונשלחו</p>
             </div>
           </CardContent>
         </Card>
@@ -132,11 +149,20 @@ export default function DoctorPortalPage() {
         </div>
       ) : tab === "orders" ? (
         <div className="space-y-3">
+          <div className="relative">
+            <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              placeholder="חיפוש לפי שם מטופל או ת.ז מטופל"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pr-10"
+            />
+          </div>
           {activeOrders.length === 0 ? (
             <Card>
               <CardContent className="p-10 text-center text-slate-500">
                 <Package className="mx-auto mb-2 h-10 w-10 opacity-30" />
-                <p>אין הזמנות פעילות כרגע</p>
+                <p>{search ? "לא נמצאו הזמנות פעילות לפי החיפוש" : "אין הזמנות פעילות כרגע"}</p>
                 <button
                   type="button"
                   onClick={() => setTab("new")}
@@ -160,7 +186,7 @@ export default function DoctorPortalPage() {
                       <div className="flex items-start justify-between">
                         <div>
                           <p className="text-lg font-bold">{order.serialNumber}</p>
-                          <p className="text-sm text-slate-600">מטופל: {order.patient.name}</p>
+                          <p className="text-sm text-slate-600">מטופל: {formatPatientDisplay(order.patient)}</p>
                           {order.shade ? <p className="text-xs text-slate-400">צבע: {order.shade}</p> : null}
                           {order.selectedTeeth.length > 0 ? (
                             <p className="text-xs text-slate-400">שיניים: {order.selectedTeeth.join(", ")}</p>
@@ -184,7 +210,7 @@ export default function DoctorPortalPage() {
                   </button>
                   {expanded ? (
                     <div className="space-y-3 border-t bg-slate-50/50 px-4 py-4">
-                      <WorkflowTracker currentStatus={order.status} />
+                      <DoctorOrderProgress order={order} />
                       {order.materials.length > 0 ? (
                         <p className="text-sm text-slate-600">
                           חומר: {order.materials.map((m) => catalogLabel(orderCatalog, "MATERIAL", m)).join(", ")}
@@ -204,17 +230,23 @@ export default function DoctorPortalPage() {
           {completedOrders.length > 0 ? (
             <Card className="mt-6">
               <CardHeader>
-                <CardTitle className="text-base">הזמנות שהושלמו</CardTitle>
+                <CardTitle className="text-base">הזמנות שהושלמו ({completedOrders.length})</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
-                {completedOrders.slice(0, 5).map((o) => (
+                {completedOrders.slice(0, 30).map((o) => (
                   <div key={o.id} className="flex justify-between rounded-lg bg-slate-50 p-2 text-sm">
                     <span>
-                      {o.serialNumber} — {o.patient.name}
+                      {o.serialNumber} — {formatPatientDisplay(o.patient)}
+                      {o.shipment?.shippedAt ? (
+                        <span className="text-xs text-slate-400"> · נשלח {formatDate(o.shipment.shippedAt)}</span>
+                      ) : null}
                     </span>
                     <StatusBadge status={o.status} />
                   </div>
                 ))}
+                {completedOrders.length > 30 && (
+                  <p className="text-center text-xs text-slate-400">מוצגות 30 האחרונות — ניתן לחפש לפי שם או ת.ז</p>
+                )}
               </CardContent>
             </Card>
           ) : null}
@@ -233,9 +265,72 @@ export default function DoctorPortalPage() {
                 </p>
                 <p className="mt-2 text-xs text-slate-400">{PAYMENT_STATUS_LABELS[doctor.paymentStatus]}</p>
               </div>
+              <div className="flex justify-between rounded-lg bg-amber-50 px-3 py-2 text-sm">
+                <span className="text-amber-800">יתרה לתשלום</span>
+                <span className="font-bold text-amber-900">{formatCurrency(outstanding)}</span>
+              </div>
             </CardContent>
           </Card>
           <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle>סיכום חודשי</CardTitle>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {monthly.length === 0 ? (
+                <p className="py-6 text-center text-slate-400">אין תנועות עדיין</p>
+              ) : (
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b text-right text-slate-500">
+                      <th className="p-2 font-medium">חודש</th>
+                      <th className="p-2 font-medium">חיובים</th>
+                      <th className="p-2 font-medium">תשלומים</th>
+                      <th className="p-2 font-medium">יתרה בסוף החודש</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {monthly.map((m) => (
+                      <Fragment key={m.month}>
+                        <tr
+                          className="cursor-pointer border-b hover:bg-slate-50"
+                          onClick={() => setOpenMonth(openMonth === m.month ? null : m.month)}
+                        >
+                          <td className="p-2 font-medium">{formatMonthLabel(m.month)}</td>
+                          <td className="p-2 tabular-nums text-red-600">{formatCurrency(m.charges)}</td>
+                          <td className="p-2 tabular-nums text-emerald-600">{formatCurrency(m.payments)}</td>
+                          <td className={cn("p-2 tabular-nums font-semibold", m.closingBalance < 0 ? "text-red-600" : "text-slate-900")}>
+                            {formatCurrency(m.closingBalance)}
+                          </td>
+                        </tr>
+                        {openMonth === m.month && (
+                          <tr className="border-b bg-slate-50/60">
+                            <td colSpan={4} className="p-2">
+                              <ul className="space-y-1 text-xs">
+                                {m.entries.map((p) => (
+                                  <li key={p.id} className="flex justify-between gap-2">
+                                    <span>
+                                      {formatDate(p.createdAt)} · {TRANSACTION_TYPE_LABELS[p.type] ?? p.type}
+                                      {p.serialNumber ? ` · ${p.serialNumber}` : ""}
+                                      {p.description ? ` · ${p.description}` : ""}
+                                    </span>
+                                    <span className={cn("tabular-nums", signedLedgerAmount(p) >= 0 ? "text-emerald-600" : "text-red-600")}>
+                                      {signedLedgerAmount(p) >= 0 ? "+" : "−"}
+                                      {formatCurrency(Math.abs(signedLedgerAmount(p)))}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
+          <Card className="lg:col-span-3">
             <CardHeader>
               <CardTitle>תנועות בחשבון</CardTitle>
             </CardHeader>
@@ -246,9 +341,9 @@ export default function DoctorPortalPage() {
                 doctorPayments.map((p) => (
                   <div key={p.id} className="rounded-xl border p-3 text-sm">
                     <div className="flex items-start justify-between">
-                      <span className={cn("text-base font-bold", p.type === "PAYMENT" ? "text-emerald-600" : "text-red-600")}>
-                        {p.type === "PAYMENT" ? "+" : "−"}
-                        {formatCurrency(p.amount)}
+                      <span className={cn("text-base font-bold", signedLedgerAmount(p) >= 0 ? "text-emerald-600" : "text-red-600")}>
+                        {signedLedgerAmount(p) >= 0 ? "+" : "−"}
+                        {formatCurrency(Math.abs(signedLedgerAmount(p)))}
                       </span>
                       <span className="text-xs text-slate-400">{formatDate(p.createdAt)}</span>
                     </div>

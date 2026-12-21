@@ -1,6 +1,7 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { Fragment, use, useEffect, useState } from "react";
+import { formatPatientDisplay } from "@/lib/orders/patient-id";
 import Link from "next/link";
 import { Header } from "@/components/layout/sidebar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,7 +18,7 @@ import { ExportActions } from "@/components/shared/export-actions";
 import { OrderHistoryButton } from "@/components/orders/order-history-modal";
 import { formatDate, formatCurrency } from "@/lib/utils";
 import { canEditOrders, canDeleteOrders } from "@/lib/permissions";
-import { catalogLabel } from "@/lib/orders/order-catalog";
+import { catalogLabel, CATALOG_CATEGORY_LABELS } from "@/lib/orders/order-catalog";
 import {
   GENDER_LABELS,
   ORDER_STATUS_LABELS,
@@ -66,7 +67,7 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
     <h2>הזמנה ${order.serialNumber}</h2>
     <table>
       <tr><td>רופא</td><td>${order.doctor?.name ?? "—"}</td></tr>
-      <tr><td>מטופל</td><td>${order.patient.name}</td></tr>
+      <tr><td>מטופל</td><td>${formatPatientDisplay(order.patient)}</td></tr>
       <tr><td>צבע</td><td>${order.shade ?? "—"}</td></tr>
       <tr><td>שיניים</td><td>${order.selectedTeeth.join(", ") || "—"}</td></tr>
       <tr><td>חומרים</td><td>${materialLabels.join(", ")}</td></tr>
@@ -82,7 +83,7 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
     <>
       <Header
         title={order.serialNumber}
-        description={`${order.doctor?.name ?? "—"} · ${order.patient.name}`}
+        description={`${order.doctor?.name ?? "—"} · ${formatPatientDisplay(order.patient)}`}
         actions={
           <div className="flex flex-wrap gap-2">
             <OrderHistoryButton order={order} showLabel />
@@ -125,6 +126,24 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
           <CardContent className="grid grid-cols-2 gap-2 text-sm">
             <span className="text-slate-500">רופא</span><span className="font-medium">{order.doctor?.name ?? "—"}</span>
             <span className="text-slate-500">מטופל</span><span>{order.patient.name}{order.patient.age ? ` (${order.patient.age})` : ""}{order.patient.gender ? ` ${GENDER_LABELS[order.patient.gender]}` : ""}</span>
+            {order.patient.idNumber && (
+              <>
+                <span className="text-slate-500">ת.ז מטופל</span>
+                <span dir="ltr" className="text-right tabular-nums">{order.patient.idNumber}</span>
+              </>
+            )}
+            {(order.productionSelections ?? []).map((sel) => (
+              <Fragment key={sel.id}>
+                <span className="text-slate-500">{CATALOG_CATEGORY_LABELS[sel.kind]}</span>
+                <span className="flex items-center gap-1">
+                  {sel.imageUrl && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={sel.imageUrl} alt="" className="h-5 w-5 rounded bg-white object-contain" />
+                  )}
+                  {sel.label}
+                </span>
+              </Fragment>
+            ))}
             {(order.doctorParts?.length ?? 0) > 0 && (
               <>
                 <span className="text-slate-500">חלקים</span>

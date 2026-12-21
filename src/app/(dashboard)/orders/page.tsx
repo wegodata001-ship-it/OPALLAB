@@ -42,6 +42,8 @@ import {
 import { formatDate, formatCurrency } from "@/lib/utils";
 import type { MaterialType, WorkType, Gender, OrderStatus, DateRange } from "@/lib/types";
 import { Search, Plus, Upload, List, UserPlus } from "lucide-react";
+import { matchesOrderSearch, ORDER_SEARCH_PLACEHOLDER } from "@/lib/orders/order-search";
+import { formatPatientDisplay } from "@/lib/orders/patient-id";
 import { DateRangeFilter } from "@/components/shared/date-range-filter";
 import { DoctorFormModal } from "@/components/settings/doctor-form-modal";
 import { OrderPricePanel } from "@/components/orders/order-price-panel";
@@ -72,6 +74,7 @@ function OrdersContent() {
   const [doctorId, setDoctorId] = useState("");
   const [showDoctorModal, setShowDoctorModal] = useState(false);
   const [patientName, setPatientName] = useState("");
+  const [patientIdNumber, setPatientIdNumber] = useState("");
   const [patientAge, setPatientAge] = useState("");
   const [patientGender, setPatientGender] = useState<Gender | "">("");
   const [shade, setShade] = useState("");
@@ -178,8 +181,7 @@ function OrdersContent() {
       });
 
   const filtered = sortedForEmployee.filter((o) => {
-    const doctorName = o.doctor?.name ?? "";
-    const matchSearch = !search || o.serialNumber.includes(search) || doctorName.includes(search) || o.patient.name.includes(search);
+    const matchSearch = matchesOrderSearch(o, search);
     const matchStatus = statusFilter === "ALL" || o.status === statusFilter;
     const inRange = (!dateRange.from && !dateRange.to) || (
       (!dateRange.from || o.entryDate >= dateRange.from) &&
@@ -212,6 +214,7 @@ function OrdersContent() {
     startTransition(() => {
       if (h.doctorId) setDoctorId(h.doctorId);
       if (h.patient?.name && h.patient.name !== "טיוטה") setPatientName(h.patient.name);
+      if (h.patient?.idNumber) setPatientIdNumber(h.patient.idNumber);
       if (h.patient?.age != null) setPatientAge(String(h.patient.age));
       if (h.patient?.gender) setPatientGender(h.patient.gender);
       if (h.shade) setShade(h.shade);
@@ -257,6 +260,7 @@ function OrdersContent() {
       void saveDraftFields({
         doctorId: doctorId || undefined,
         patientName: patientName.trim() || "טיוטה",
+        patientIdNumber: patientIdNumber.trim() || null,
         patientAge: patientAge ? parseInt(patientAge, 10) : null,
         patientGender: patientGender || null,
         shade: shade || null,
@@ -287,6 +291,7 @@ function OrdersContent() {
     draftOrderId,
     doctorId,
     patientName,
+    patientIdNumber,
     patientAge,
     patientGender,
     shade,
@@ -315,6 +320,7 @@ function OrdersContent() {
   const resetCreateForm = () => {
     setDoctorId("");
     setPatientName("");
+    setPatientIdNumber("");
     setPatientAge("");
     setPatientGender("");
     setShade("");
@@ -358,6 +364,7 @@ function OrdersContent() {
     const order = await draft.finalize({
       doctorId: doctorId || undefined,
       patientName: patientName.trim() || undefined,
+      patientIdNumber: patientIdNumber.trim() || undefined,
       patientAge: patientAge ? parseInt(patientAge) : undefined,
       patientGender: patientGender || undefined,
       shade: shade || undefined,
@@ -523,7 +530,7 @@ function OrdersContent() {
           <div className="flex flex-col sm:flex-row gap-3 mb-4">
             <div className="relative flex-1">
               <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <Input placeholder="חיפוש..." value={search} onChange={(e) => setSearch(e.target.value)} className="pr-10" />
+              <Input placeholder={ORDER_SEARCH_PLACEHOLDER} value={search} onChange={(e) => setSearch(e.target.value)} className="pr-10" />
             </div>
             <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as OrderStatus | "ALL")} className="sm:w-44">
               <option value="ALL">כל הסטטוסים</option>
@@ -597,7 +604,7 @@ function OrdersContent() {
                             <StatusBadge status={order.status} />
                           )}
                         </div>
-                        <p className="text-sm text-slate-600 mt-0.5">{order.doctor?.name ?? "—"} · {order.patient.name}</p>
+                        <p className="text-sm text-slate-600 mt-0.5">{order.doctor?.name ?? "—"} · {formatPatientDisplay(order.patient)}</p>
                         <p className="text-xs text-slate-400">
                           {order.materials
                             .map((m) => catalogLabel(orderCatalog, "MATERIAL", m))
@@ -650,7 +657,10 @@ function OrdersContent() {
                     </Button>
                   </div>
                 </div>
-                <div><Label>שם המטופל</Label><Input value={patientName} onChange={(e) => setPatientName(e.target.value)} placeholder="אופציונלי" /></div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div><Label>שם המטופל</Label><Input value={patientName} onChange={(e) => setPatientName(e.target.value)} placeholder="אופציונלי" /></div>
+                  <div><Label>ת.ז מטופל</Label><Input value={patientIdNumber} onChange={(e) => setPatientIdNumber(e.target.value)} placeholder="אופציונלי" inputMode="numeric" dir="ltr" maxLength={20} /></div>
+                </div>
                 <div className="sm:col-span-1"><ShadePicker value={shade} onChange={setShade} /></div>
               </div>
               <div className="grid sm:grid-cols-4 gap-4">

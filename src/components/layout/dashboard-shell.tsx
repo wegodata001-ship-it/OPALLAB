@@ -1,16 +1,16 @@
 "use client";
 
 import { useApp } from "@/providers/AppProvider";
-import { isAssistantOnlyUser } from "@/lib/user-roles";
+import { isAssistantOnlyUser, isCourierOnlyUser } from "@/lib/user-roles";
 import { Sidebar } from "@/components/layout/sidebar";
 import { DashboardContent } from "@/components/layout/dashboard-content";
 
-/** Hides the lab sidebar for attendance-only assistants. */
+/** Hides the lab sidebar for attendance-only assistants and couriers. */
 export function DashboardShell({ children }: { children: React.ReactNode }) {
   const { currentUser } = useApp();
-  const assistantOnly = currentUser ? isAssistantOnlyUser(currentUser) : false;
+  const standalone = currentUser ? isAssistantOnlyUser(currentUser) || isCourierOnlyUser(currentUser) : false;
 
-  if (assistantOnly) {
+  if (standalone) {
     return (
       <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100/80">
         {children}

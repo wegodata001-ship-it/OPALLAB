@@ -36,7 +36,8 @@ import {
 } from "@/lib/shipping/delivery-note-html";
 import { apiDelete, apiPost, apiPut } from "@/lib/api/client";
 import { shippingLog, shippingTimed } from "@/lib/shipping/action-log";
-import { canDeleteOrders } from "@/lib/user-roles";
+import { canDeleteOrders, isSystemAdminUser, userHasRole } from "@/lib/user-roles";
+import { ShipmentCourierArrival } from "@/components/shipping/shipment-courier-arrival";
 
 type WhatsAppPhase = "idle" | "pdf" | "upload" | "open" | "done" | "error";
 
@@ -415,7 +416,7 @@ export default function ShippingPage() {
         const shipment = await createShipment(
           selectedId,
           previewNote,
-          { name: courier.name, phone: courier.phone },
+          { id: courier.id, name: courier.name, phone: courier.phone },
           pendingSignature
             ? {
                 dataUrl: pendingSignature.dataUrl,
@@ -869,6 +870,12 @@ export default function ShippingPage() {
                             {formatDateTime(s.shippedAt ?? s.createdAt)}
                             {locked ? " · נעול" : ""}
                           </p>
+                          <ShipmentCourierArrival
+                            shipment={s}
+                            couriers={couriers}
+                            canAssign={Boolean(currentUser && (isSystemAdminUser(currentUser) || userHasRole(currentUser, "PACKAGING")))}
+                            onChanged={refreshQuiet}
+                          />
                         </div>
                       </div>
                       <div className="flex flex-wrap gap-2">

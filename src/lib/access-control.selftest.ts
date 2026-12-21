@@ -50,6 +50,8 @@ function order(id: string, doctorId: string) {
     processingEmployee: designer,
     finishEmployee: null,
     doctorParts: [],
+    patient: { id: `pat-${id}`, name: `patient ${id}`, idNumber: `0${id.length}1234567` },
+    productionSelections: [{ id: `sel-${id}`, kind: "DESIGNER", label: "x" }],
   } as unknown as AppDataSnapshot["orders"][number];
 }
 
@@ -59,7 +61,7 @@ const snapshot = {
     { id: "doc-a", userId: drA.id, name: "A" },
     { id: "doc-b", userId: drB.id, name: "B" },
   ],
-  couriers: [{ id: "c1", name: "courier", phone: "1", isActive: true }],
+  couriers: [{ id: "c1", name: "courier", phone: "1", isActive: true, userId: "courier-user" }],
   payments: [
     { id: "p-a", doctorId: "doc-a" },
     { id: "p-b", doctorId: "doc-b" },
@@ -97,6 +99,8 @@ const snapshot = {
   assert(view.users.length === 0 && view.couriers.length === 0, "no users / couriers");
   assert(view.inventory.length === 0 && view.attendance.length === 0, "no inventory / attendance");
   assert(view.labSettings.gateToken === null && view.labSettings.labLatitude === null, "lab settings hidden");
+  assert(view.orders[0].patient.idNumber != null, "doctor sees patient ID of own order");
+  assert((view.orders[0].productionSelections ?? []).length === 0, "doctor gets no production picks");
 }
 
 // Doctor without a linked profile sees nothing
@@ -118,6 +122,33 @@ const snapshot = {
   assert(view.labSettings.gateToken === null, "gate token hidden from staff");
   assert(view.payments.length === 0 && view.users.length === 0, "no payments / users for staff");
   assert(snapshot.orders[0].assignedDesigner!.salary === 12000, "source snapshot not mutated");
+  assert(view.orders.every((o) => o.patient.idNumber === null), "production staff never get patient ID");
+  assert(snapshot.orders[0].patient.idNumber != null, "source patient ID not mutated");
+  assert(view.couriers.length === 0, "non-shipping staff get no couriers");
+}
+
+// Packaging (shipping desk) keeps courier list for dispatch, without login links / patient ID
+{
+  const packer = user("packer", ["PACKAGING"]);
+  const view = filterSnapshotForUser(snapshot, packer);
+  assert(view.couriers.length === 1 && view.couriers[0].userId === null, "packaging sees couriers, no login link");
+  assert(view.orders.every((o) => o.patient.idNumber === null), "packaging gets no patient ID");
+}
+
+// Courier login sees nothing from the lab snapshot (portal uses its own scoped API)
+{
+  const courier = user("courier-user", ["COURIER"]);
+  const view = filterSnapshotForUser(snapshot, courier);
+  assert(view.orders.length === 0 && view.shipments.length === 0, "courier: no orders / shipments in snapshot");
+  assert(view.payments.length === 0 && view.couriers.length === 0, "courier: no payments / couriers");
+  assert(view.doctors.length === 0 && view.inventory.length === 0, "courier: no doctors / inventory");
+}
+
+// Secretary (system admin) sees patient ID
+{
+  const secretary = user("secretary", ["SECRETARY"]);
+  const view = filterSnapshotForUser(snapshot, secretary);
+  assert(view.orders.every((o) => o.patient.idNumber != null), "secretary sees patient ID");
 }
 
 // Admin keeps full data

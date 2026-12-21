@@ -63,6 +63,16 @@ export function redactUser(user: User): User {
 
 type SnapshotOrder = AppDataSnapshot["orders"][number];
 
+/** Patient national ID: system admins (admin/owner/secretary) and the order's own doctor only. */
+export function canViewPatientIdNumber(user: Pick<User, "role" | "roles">): boolean {
+  return isSystemAdminUser(user);
+}
+
+export function redactPatientIdNumber<T extends { patient: { idNumber?: string | null } }>(order: T): T {
+  if (order.patient?.idNumber == null) return order;
+  return { ...order, patient: { ...order.patient, idNumber: null } };
+}
+
 function redactOrderStaff(order: SnapshotOrder): SnapshotOrder {
   return {
     ...order,
@@ -79,11 +89,17 @@ function doctorSafeOrder(order: SnapshotOrder): SnapshotOrder {
     assignedDesigner: null,
     processingEmployee: null,
     finishEmployee: null,
+    productionSelections: [],
   };
 }
 
 export function filterSnapshotForUser(snapshot: AppDataSnapshot, user: User): AppDataSnapshot {
-  if (isAssistantOnlyUser(user) || (userHasRole(user, "ASSISTANT") && !canAccessModule(user, "dashboard"))) {
+  const isCourierOnly = canAccessModule(user, "courier") && !canAccessModule(user, "dashboard") && !isDoctorPortalUser(user);
+  if (
+    isCourierOnly ||
+    isAssistantOnlyUser(user) ||
+    (userHasRole(user, "ASSISTANT") && !canAccessModule(user, "dashboard"))
+  ) {
     const me = snapshot.users.find((u) => u.id === user.id);
     return {
       ...snapshot,
@@ -143,9 +159,16 @@ export function filterSnapshotForUser(snapshot: AppDataSnapshot, user: User): Ap
 
   if (!canAccessModule(user, "settings")) {
     filtered.users = [];
-    filtered.couriers = [];
+    // Shipping desk needs courier name/phone to dispatch; the login link stays hidden.
+    filtered.couriers = canAccessModule(user, "shipping")
+      ? snapshot.couriers.map((c) => ({ ...c, userId: null }))
+      : [];
     filtered.labSettings = EMPTY_LAB_SETTINGS;
     filtered.orders = snapshot.orders.map(redactOrderStaff);
+  }
+
+  if (!canViewPatientIdNumber(user)) {
+    filtered.orders = filtered.orders.map(redactPatientIdNumber);
   }
 
   if (!canAccessModule(user, "inventory")) {

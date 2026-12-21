@@ -159,7 +159,7 @@ export default function DashboardPage() {
                 </div>
                 <div className="flex justify-between p-2 rounded-lg bg-slate-50">
                   <span>עובדים במעבדה</span>
-                  <span className="font-bold">{getActiveAttendance().length} / {users.filter((u) => u.role !== "DOCTOR").length}</span>
+                  <span className="font-bold">{getActiveAttendance().length} / {users.filter((u) => u.role !== "DOCTOR" && u.role !== "COURIER").length}</span>
                 </div>
                 <Link href="/inventory/reminders" className="block rounded-lg bg-slate-50 p-2 hover:bg-slate-100">התראות מלאי וספירות</Link>
               </div>

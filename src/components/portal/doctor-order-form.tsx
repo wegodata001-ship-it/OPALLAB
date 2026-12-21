@@ -44,6 +44,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
   const doctorName = doctors.find((d) => d.id === doctorId)?.name ?? "רופא";
   const uploadRef = useRef<OrderUploadTilesHandle>(null);
   const [patientName, setPatientName] = useState("");
+  const [patientIdNumber, setPatientIdNumber] = useState("");
   const [patientAge, setPatientAge] = useState("");
   const [patientGender, setPatientGender] = useState<Gender | "">("");
   const [shade, setShade] = useState("");
@@ -128,6 +129,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
     if (!h) return;
     startTransition(() => {
       if (h.patient?.name && h.patient.name !== "טיוטה") setPatientName(h.patient.name);
+      if (h.patient?.idNumber) setPatientIdNumber(h.patient.idNumber);
       if (h.patient?.age != null) setPatientAge(String(h.patient.age));
       if (h.patient?.gender) setPatientGender(h.patient.gender);
       if (h.shade) setShade(h.shade);
@@ -156,6 +158,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
       void saveDraftFields({
         doctorId,
         patientName: patientName.trim() || "טיוטה",
+        patientIdNumber: patientIdNumber.trim() || null,
         patientAge: patientAge ? parseInt(patientAge, 10) : null,
         patientGender: patientGender || null,
         shade: shade || null,
@@ -173,6 +176,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
     draftOrderId,
     doctorId,
     patientName,
+    patientIdNumber,
     patientAge,
     patientGender,
     shade,
@@ -199,6 +203,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
 
   const resetForm = () => {
     setPatientName("");
+    setPatientIdNumber("");
     setPatientAge("");
     setPatientGender("");
     setShade("");
@@ -228,6 +233,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
     const order = await draft.finalize({
       doctorId,
       patientName: patientName.trim(),
+      patientIdNumber: patientIdNumber.trim() || undefined,
       patientAge: patientAge ? parseInt(patientAge, 10) : undefined,
       patientGender: patientGender || undefined,
       shade: shade || undefined,
@@ -309,10 +315,21 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid sm:grid-cols-3 gap-3">
+          <div className="grid sm:grid-cols-4 gap-3">
             <div>
               <Label>שם המטופל *</Label>
               <Input value={patientName} onChange={(e) => setPatientName(e.target.value)} required />
+            </div>
+            <div>
+              <Label>ת.ז מטופל</Label>
+              <Input
+                value={patientIdNumber}
+                onChange={(e) => setPatientIdNumber(e.target.value)}
+                inputMode="numeric"
+                dir="ltr"
+                maxLength={20}
+                placeholder="אופציונלי"
+              />
             </div>
             <div>
               <Label>גיל</Label>

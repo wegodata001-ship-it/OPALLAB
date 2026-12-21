@@ -139,7 +139,7 @@ export default function AttendanceManagementPage() {
   }));
 
   const employees = useMemo(
-    () => users.filter((u) => u.role !== "DOCTOR" && u.isActive),
+    () => users.filter((u) => u.role !== "DOCTOR" && u.role !== "COURIER" && u.isActive),
     [users],
   );
 

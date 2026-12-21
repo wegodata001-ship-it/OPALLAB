@@ -237,4 +237,5 @@ export const ROLE_PERMISSIONS_SUMMARY: Record<UserRole, string> = {
   PACKAGING: "אריזה — סימון/ביטול שלב האריזה",
   DOCTOR: "פורטל רופא — מעקב הזמנות וכרטסת בלבד",
   ASSISTANT: "סייעת — כניסה/יציאה לנוכחות בלבד",
+  COURIER: "שליח — המשלוחים שלי ואישור הגעה ליעד בלבד",
 };

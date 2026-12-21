@@ -8,6 +8,7 @@ import type {
   InventoryMovement as PrismaInventoryMovement,
   Order as PrismaOrder,
   OrderFile as PrismaOrderFile,
+  OrderProductionSelection as PrismaOrderProductionSelection,
   OrderStatusHistory as PrismaOrderStatusHistory,
   Payment as PrismaPayment,
   Patient as PrismaPatient,
@@ -26,10 +27,12 @@ import type {
   LabSettings,
   Order,
   OrderFile,
+  OrderProductionSelection,
   OrderStatus,
   OrderStatusHistory,
   OrderWithRelations,
   Payment,
+  ProductionPickCategory,
   Patient,
   Shipment,
   StageCompletion,
@@ -90,10 +93,14 @@ export async function mapShipment(shipment: PrismaShipment): Promise<Shipment> {
   const recipientSignatureUrl = shipment.recipientSignaturePath
     ? await getSignedUrl(STORAGE_BUCKETS.ORDER_FILES, shipment.recipientSignaturePath)
     : null;
+  const arrivalPhotoUrl = shipment.arrivalPhotoPath
+    ? await getSignedUrl(STORAGE_BUCKETS.ORDER_FILES, shipment.arrivalPhotoPath)
+    : null;
 
   return {
     ...shipment,
     recipientSignatureUrl,
+    arrivalPhotoUrl,
   };
 }
 
@@ -297,6 +304,7 @@ type OrderWithIncludes = PrismaOrder & {
   files: PrismaOrderFile[];
   statusHistory: PrismaOrderStatusHistory[];
   shipment: PrismaShipment | null;
+  productionSelections?: PrismaOrderProductionSelection[];
   splintType: {
     id: string;
     code: string;
@@ -347,6 +355,8 @@ export function mapOrderCatalogOption(row: {
   sortOrder: number;
   isActive: boolean;
   isSystem: boolean;
+  imagePath?: string | null;
+  description?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }): import("@/lib/types").OrderCatalogOption {
@@ -360,6 +370,9 @@ export function mapOrderCatalogOption(row: {
     sortOrder: row.sortOrder,
     isActive: row.isActive,
     isSystem: row.isSystem,
+    imagePath: row.imagePath ?? null,
+    imageUrl: null,
+    description: row.description ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -378,7 +391,52 @@ export async function mapOrderWithRelations(order: OrderWithIncludes): Promise<O
     statusHistory: order.statusHistory.map(mapStatusHistory),
     shipment: order.shipment ? await mapShipment(order.shipment) : null,
     splintType: order.splintType ? mapSplintType(order.splintType) : null,
+    productionSelections: (order.productionSelections ?? []).map(mapProductionSelection),
   };
+}
+
+export function mapProductionSelection(row: {
+  id: string;
+  orderId: string;
+  stage: string;
+  kind: string;
+  optionId: string | null;
+  label: string;
+  imagePath: string | null;
+  recordedById: string;
+  recordedAt: Date;
+  updatedAt: Date;
+}): OrderProductionSelection {
+  return {
+    id: row.id,
+    orderId: row.orderId,
+    stage: row.stage,
+    kind: row.kind as ProductionPickCategory,
+    optionId: row.optionId,
+    label: row.label,
+    imagePath: row.imagePath,
+    imageUrl: null,
+    recordedById: row.recordedById,
+    recordedAt: row.recordedAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** Sign each distinct catalog image once (options + order selections share paths). */
+export async function signCatalogImages<T extends { imagePath?: string | null; imageUrl?: string | null }>(
+  items: T[],
+): Promise<void> {
+  const paths = [...new Set(items.map((i) => i.imagePath).filter((p): p is string => Boolean(p)))];
+  if (paths.length === 0) return;
+  const urls = new Map<string, string | null>();
+  await Promise.all(
+    paths.map(async (p) => {
+      urls.set(p, await getSignedUrl(STORAGE_BUCKETS.INVENTORY_IMAGES, p).catch(() => null));
+    }),
+  );
+  for (const item of items) {
+    if (item.imagePath) item.imageUrl = urls.get(item.imagePath) ?? null;
+  }
 }
 
 export function mapLabSettings(entries: { key: string; value: string }[]): LabSettings {
@@ -417,6 +475,7 @@ export const ORDER_INCLUDE = {
   statusHistory: { orderBy: { createdAt: "desc" as const } },
   shipment: true,
   splintType: true,
+  productionSelections: { orderBy: { recordedAt: "asc" as const } },
   orderParts: {
     include: { part: { select: { name: true, code: true, unit: true, quantity: true } } },
   },

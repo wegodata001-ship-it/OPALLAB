@@ -27,7 +27,7 @@
 - סכמה: `Patient.idNumber String?` + אינדקס. מחרוזת (אפסים מובילים). הזמנות קיימות: `NULL`.
 - הצגה: טופס הזמנה חדשה (`src/app/(dashboard)/orders/new`), עריכה (`src/components/orders/order-edit-form.tsx`), צפייה (`/orders/[id]`), פורטל רופא (`src/components/portal/doctor-order-form.tsx`).
 - תיאור: פורמט `שם / ת.ז` כפונקציית תצוגה אחת; כשאין ת.ז — שם בלבד (תאימות היסטורית).
-- הרשאות ת.ז: מנהל/מזכירות ורופא ההזמנה. עובדי ייצור — ת.ז מוסתרת (redact ב-`filterSnapshotForUser`) — **החלטה נדרשת מהלקוח**.
+- הרשאות ת.ז: מנהל/מזכירות ורופא ההזמנה. עובדי ייצור — ת.ז מוסתרת (redact ב-`filterSnapshotForUser`) — **הוחלט ע"י הלקוח, מיושם**.
 - חיפוש: `GET /api/orders/search?q=` — `buildOrderWhereForUser` (רופא = רק שלו) + `OR` על `patient.name contains`, `patient.idNumber contains`, `doctor.name contains`. שדה חיפוש ב-`/orders` ו-`/workflow`.
 
 ## שלב 4 + 6 — שלבי ייצור ורשימות ניהול
@@ -68,3 +68,33 @@
 - `next build` — עובר (משתני סביבה מדומים).
 - `src/lib/access-control.selftest.ts`, `src/lib/auth/security.selftest.ts`, `src/lib/orders/doctor-pricing.selftest.ts` — עוברים.
 - **לא נבדק**: קריאות API מול מסד נתונים אמיתי, התחברות בפועל, וואטסאפ/PDF מקצה לקצה — אין `.env` / מסד פיתוח בסביבה זו.
+
+## סטטוס יישום שלבים 3–8 (בקוד, טרם הוחל על מסד הנתונים)
+
+מיגרציה אחת: `prisma/migrations/20261221090000_opal_upgrade_patient_courier_production/migration.sql` — רק `ALTER TYPE ... ADD VALUE`, `ADD COLUMN` (nullable), `CREATE TABLE`, `CREATE INDEX`, `ADD CONSTRAINT`. אין `DROP`/`DELETE`/`ALTER COLUMN`. נבדק שהיא זהה ל-`migrate diff` בין הסכמה ב-HEAD לסכמה החדשה.
+
+החלטות יישום:
+- שלב 3: נרמול ת.ז (רווחים/מקפים מוסרים, אותיות וספרות בלבד, עד 20). חיפוש לפי ת.ז רק למי שמורשה לראות ת.ז. `orders`, `workflow`, `portal` — חיפוש בצד לקוח על נתונים שכבר סוננו בשרת; `/api/orders/search` זמין לשימוש עתידי.
+- שלב 4/6: "תמונה בלבד" נשמר כ-`group = "IMAGE_ONLY"` (ללא עמודה נוספת). תמונות ב-bucket `inventory-images` תחת `catalog/{id}/`. בחירה אחת לכל סוג בהזמנה (`@@unique([orderId, kind])`), רשאי = מי שרשאי לסיים את השלב. בעיצוב, תיעוד חומר זירקוניה קיים מוצג לקריאה בלבד; בהדפסה 3D תיעוד זירקוניה נשאר.
+- שלב 5: שליח = משתמש `COURIER` מקומי (ללא Supabase Auth), נוצר מ"הגדרות ← שליחים". מחיקת שליח משביתה את המשתמש ומשאירה `courierName/courierPhone` במשלוחים. תמונת הגעה ב-`order-files/Couriers/{shipmentId}/`. "הגעתי" לא משנה סטטוס ל-`DELIVERED`. תוקן גם: עובד אריזה קיבל רשימת שליחים ריקה.
+- שלב 8: מעקב שלבים מ-`completedStages` (עם תאריך סיום); "הושלמו" = `SHIPPED`+`DELIVERED`; סיכום חודשי מעוגן ל-`Doctor.balance` (יתרת סוף חודש מחושבת לאחור), אותה מוסכמת סימן כמו מודול החשבונות. **מלאי אישי לא מוצג** — אין שיוך אמין.
+
+## הליך פרסום מאושר (סדר מחייב, ללא פרסום חלקי)
+
+1. גיבוי מאומת של מסד Supabase (PITR או dump) ובדיקה שניתן לשחזר.
+2. `npx prisma migrate status` מול המסד הקיים (משתני סביבה מהאחסון, לא בקוד) — לוודא שכל המיגרציות הקודמות מסומנות כהוחלו ואין drift.
+3. **באישור**: `npx prisma migrate deploy` (לא `migrate dev` / `db push` / `reset` / `seed`).
+4. `npx tsx scripts/verify-upgrade.ts` — קריאה בלבד: עמודות, ערכי enum, טבלה חדשה, ספירות.
+5. `npx tsx scripts/backfill-shipment-courier.ts` (dry-run) → בדיקת הדוח → **באישור** `--execute` (מעדכן רק `courierId IS NULL`).
+6. **באישור**: מיזוג ל-`main` ופריסה.
+7. בדיקות עשן והרשאות לפי תפקיד: מנהל, מזכירות, מעצב, הדפסה, חריטה, אריזה, רופא, שליח (ראו דוח).
+8. שליחה מחדש של קישורי PDF ישנים בוואטסאפ במידת הצורך.
+
+`scripts/healthcheck.ts` הקיים **כותב** רשומת בדיקה ל-`labSettings` — לא להריץ על Production ללא אישור.
+
+## בדיקות שבוצעו בשלבים 3–8
+
+- `tsc --noEmit` — עובר. `next build` — עובר (משתני סביבה מדומים, ללא חיבור למסד).
+- `eslint` על קבצים ששונו — שגיאות שנותרו קיימות כולן ב-`main` (אומת ב-`git blame`).
+- self-tests (7): `access-control` (כולל ת.ז, שליח, אריזה, מזכירות), `opal-upgrade` (ת.ז, חיפוש, התאמת שליח, בחירות ייצור, ספר חשבונות חודשי, מעקב רופא, ניתוב שליח), ו-5 הקיימים — כולם עוברים.
+- **לא נבדק**: מיגרציה מול המסד בפועל, העלאת תמונות ל-Storage, מצלמה/GPS בנייד, התחברות שליח אמיתית.

@@ -138,7 +138,7 @@ export function MaterialStageUses({
         </p>
       ))}
       <button type="button" className="mt-1 text-[10px] font-medium text-slate-800 underline" onClick={() => void openDialog()}>
-        בחירת חומר ששימש בייצור
+        {canRecord ? "בחירת חומר ששימש בייצור" : "חומרים שתועדו"}
       </button>
       <Modal open={open} onClose={() => setOpen(false)} title={`חומר לייצור · ${MATERIAL_STAGE_LABELS[stage]}`} className="max-w-md">
         <div className="space-y-3 text-sm">

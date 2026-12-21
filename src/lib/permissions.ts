@@ -24,7 +24,8 @@ export type AppModule =
   | "trusted-devices"
   | "deleted-orders"
   | "calendar"
-  | "assistant-attendance";
+  | "assistant-attendance"
+  | "courier";
 
 const ADMIN_MODULES: AppModule[] = [
   "dashboard",
@@ -66,6 +67,8 @@ const ROLE_MODULES: Record<UserRole, AppModule[]> = {
   DOCTOR: ["portal"],
   /** סייעת — attendance check-in/out only */
   ASSISTANT: ["assistant-attendance"],
+  /** שליח — own assigned shipments only */
+  COURIER: ["courier"],
 };
 
 export function canAccessModule(user: Pick<User, "role" | "roles">, module: AppModule): boolean {
@@ -137,8 +140,13 @@ export function canEditOrderFinalPrice(user: Pick<User, "role" | "roles">): bool
   return canEditOrders(user);
 }
 
+export function isCourierPortalUser(user: Pick<User, "role" | "roles">): boolean {
+  return canAccessModule(user, "courier") && !canAccessModule(user, "dashboard");
+}
+
 export function getDefaultRoute(user: Pick<User, "role" | "roles">): string {
   if (isDoctorPortalUser(user)) return "/portal";
+  if (isCourierPortalUser(user)) return "/courier";
   if (isAssistantOnlyUser(user) || canAccessModule(user, "assistant-attendance")) {
     if (!canAccessModule(user, "dashboard")) return "/assistant";
   }
