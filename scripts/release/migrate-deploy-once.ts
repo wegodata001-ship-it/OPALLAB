@@ -75,8 +75,15 @@ function checkPrismaVersions() {
   console.log(`  [OK]   Prisma ${cli} (CLI = client = package-lock)`);
 }
 
+/** Line-ending-only differences are expected: --execute rewrites migration files to LF in place. */
 function checkGit() {
-  const dirty = execFileSync("git", ["status", "--porcelain", "--", "prisma"], { encoding: "utf8" }).trim();
+  const git = (args: string[]) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const dirty = [
+    git(["diff", "--ignore-cr-at-eol", "--name-only", "HEAD", "--", "prisma"]),
+    git(["ls-files", "--others", "--exclude-standard", "--", "prisma"]),
+  ]
+    .filter(Boolean)
+    .join("\n");
   if (dirty) fail(`prisma/ has uncommitted changes:\n${dirty}`);
   const head = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
   const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim();
@@ -163,6 +170,8 @@ async function main() {
 
     localMigrations(true);
     await pool.end();
+    // The PGlite socket server serves one client at a time and frees the slot asynchronously.
+    if (LOCAL_REHEARSAL) await new Promise((r) => setTimeout(r, 2000));
     console.log("\n--- prisma migrate deploy ---");
     const deploy = spawnSync(process.execPath, [join("node_modules", "prisma", "build", "index.js"), "migrate", "deploy"], {
       stdio: "inherit",
@@ -194,6 +203,7 @@ async function main() {
   } finally {
     await pool.end().catch(() => {});
   }
+  if (LOCAL_REHEARSAL) await new Promise((r) => setTimeout(r, 2000));
 
   console.log("\n--- verify-upgrade (read-only) ---");
   const verify = spawnSync(process.execPath, [join("node_modules", "tsx", "dist", "cli.mjs"), join("scripts", "verify-upgrade.ts")], {
