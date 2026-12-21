@@ -11,7 +11,7 @@ export const ORDER_LEDGER_BILLABLE_STATUSES = new Set([
 ]);
 
 export const MISSING_ORDER_PRICE_MESSAGE =
-  "לא ניתן לסיים את העבודה — לא הוגדר מחיר להזמנה.";
+  "לא ניתן לסיים את העבודה — לא הוגדר מחיר להזמנה. יש להזין מחיר סופי בעריכת ההזמנה (פרטי הזמנה ← עריכה ← תמחור).";
 
 export function shouldBillOrderOnStatusTransition(
   previousStatus: string,

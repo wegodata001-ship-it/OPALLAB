@@ -78,6 +78,9 @@ export function OrderEditForm({ order, onDone }: OrderEditFormProps) {
     parseOtherWorkKind(order.otherWorkKind),
   );
   const [otherWorkNotes, setOtherWorkNotes] = useState(order.otherWorkNotes ?? "");
+  const [snapshotPriceOverride, setSnapshotPriceOverride] = useState<number | null | undefined>(
+    undefined,
+  );
   const [doctorParts, setDoctorParts] = useState<SelectedDoctorPart[]>(
     (order.doctorParts ?? []).map((part) => ({
       partId: part.partId,
@@ -171,6 +174,7 @@ export function OrderEditForm({ order, onDone }: OrderEditFormProps) {
 
   const handleSave = () => {
     const useLive = pricingCompositionChanged;
+    const priceOverride = snapshotPriceOverride ?? undefined;
     updateOrder({
       orderId: order.id,
       doctorId: matched?.id,
@@ -207,12 +211,12 @@ export function OrderEditForm({ order, onDone }: OrderEditFormProps) {
             jawCount: pricing.jawCount,
           }
         : {
-            totalPrice: order.totalPrice ?? null,
+            totalPrice: priceOverride ?? order.totalPrice ?? null,
             priceLines: order.priceLines,
             priceUnit: order.priceUnit ?? null,
             priceQuantity: order.priceQuantity ?? null,
             calculatedPrice: order.calculatedPrice ?? null,
-            priceManuallyEdited: Boolean(order.priceManuallyEdited),
+            priceManuallyEdited: priceOverride !== undefined || Boolean(order.priceManuallyEdited),
             pricePerJaw: order.pricePerJaw ?? null,
             jawCount: order.jawCount ?? null,
           }),
@@ -309,6 +313,7 @@ export function OrderEditForm({ order, onDone }: OrderEditFormProps) {
           onOtherWorkNotesChange={setOtherWorkNotes}
           allInXType={allInXType}
           onAllInXTypeChange={setAllInXType}
+          snapshotFinalPrice={{ value: snapshotPriceOverride, onChange: setSnapshotPriceOverride }}
         />
         {pricingMode === "REGULAR" && (
           <>
