@@ -20,6 +20,7 @@ enum UserRole {
   DOCTOR
   OWNER
   ASSISTANT
+  COURIER
 }
 
 enum Gender {
@@ -51,6 +52,12 @@ enum OrderCatalogCategory {
   SHADE
   /// Doctor price-book line items (may combine material + work semantics).
   BILLABLE
+  /// Production stage pick-lists (design / 3D printing / milling).
+  DESIGNER
+  PRINTER
+  PRINT_MATERIAL
+  MILLING_MACHINE
+  MILLING_MATERIAL
 }
 
 enum OrderStatus {
@@ -277,6 +284,9 @@ model User {
   updatedAt  DateTime    @updatedAt
 
   doctor             Doctor?
+  courier            Courier?
+  shipmentArrivals   Shipment[]           @relation("ShipmentArrivedBy")
+  productionSelections OrderProductionSelection[] @relation("ProductionSelectionRecordedBy")
   assignedOrders     Order[]              @relation("AssignedDesigner")
   processingOrders   Order[]              @relation("ProcessingEmployee")
   finishOrders       Order[]              @relation("FinishEmployee")
@@ -370,6 +380,8 @@ model Doctor {
 
 model Courier {
   id        String   @id @default(cuid())
+  /// Login account for the courier personal area (role COURIER). Optional for legacy couriers.
+  userId    String?  @unique
   name      String
   phone     String
   address   String?
@@ -377,12 +389,17 @@ model Courier {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  user      User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  shipments Shipment[]
+
   @@index([isActive])
 }
 
 model Patient {
   id        String   @id @default(cuid())
   name      String
+  /// National ID (ת.ז) — text to preserve leading zeros. NULL for historical orders.
+  idNumber  String?
   age       Int?
   gender    Gender?
   createdAt DateTime @default(now())
@@ -392,6 +409,7 @@ model Patient {
   calendarEvents CalendarEvent[]
 
   @@index([name])
+  @@index([idNumber])
 }
 
 model Order {
@@ -469,6 +487,7 @@ model Order {
   payments           Payment[]
   calendarEvents     CalendarEvent[]
   materialUses       ProductionMaterialUse[]
+  productionSelections OrderProductionSelection[]
 
   @@index([status])
   @@index([doctorId])
@@ -549,6 +568,9 @@ model OrderCatalogOption {
   sortOrder Int                  @default(0)
   isActive  Boolean              @default(true)
   isSystem  Boolean              @default(false)
+  /// Optional image (Storage path) — options may be image-only, text-only or both.
+  imagePath   String?
+  description String?
   createdAt DateTime             @default(now())
   updatedAt DateTime             @updatedAt
 
@@ -556,6 +578,32 @@ model OrderCatalogOption {
   @@index([category, isActive, sortOrder])
 
   doctorPrices DoctorPrice[]
+  productionSelections OrderProductionSelection[]
+}
+
+/// Designer / printer / material / milling machine chosen on a production stage.
+/// `label` and `imagePath` are snapshots so renaming or hiding an option never rewrites history.
+model OrderProductionSelection {
+  id           String               @id @default(cuid())
+  orderId      String
+  /// Production stage: DESIGN | PRINTING_3D | MILLING
+  stage        String
+  /// Catalog category of the pick (DESIGNER, PRINTER, PRINT_MATERIAL, MILLING_MACHINE, MILLING_MATERIAL)
+  kind         OrderCatalogCategory
+  /// NULL = free-text manual entry
+  optionId     String?
+  label        String
+  imagePath    String?
+  recordedById String
+  recordedAt   DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  order      Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  option     OrderCatalogOption? @relation(fields: [optionId], references: [id], onDelete: SetNull)
+  recordedBy User                @relation("ProductionSelectionRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@unique([orderId, kind])
+  @@index([optionId])
 }
 
 /// Per-doctor unit price for a BILLABLE catalog option.
@@ -1317,6 +1365,15 @@ model Shipment {
   deliveredAt  DateTime?
   courierName  String?
   courierPhone String?
+  /// Stable courier link (personal area). Legacy rows keep courierName/courierPhone only.
+  courierId    String?
+  /// Courier "הגעתי ליעד" proof — does NOT imply DELIVERED.
+  arrivedAt        DateTime?
+  arrivedByUserId  String?
+  arrivalPhotoPath String?
+  arrivalLatitude  Float?
+  arrivalLongitude Float?
+  arrivalNotes     String?
   notes        String?
   createdAt    DateTime  @default(now())
   /// Optional recipient signature PNG in Storage
@@ -1329,9 +1386,12 @@ model Shipment {
   /// When set, signature is read-only
   lockedAt DateTime?
 
-  order Order @relation(fields: [orderId], references: [id])
+  order     Order    @relation(fields: [orderId], references: [id])
+  courier   Courier? @relation(fields: [courierId], references: [id], onDelete: SetNull)
+  arrivedBy User?    @relation("ShipmentArrivedBy", fields: [arrivedByUserId], references: [id], onDelete: SetNull)
 
   @@index([deliveryNote])
+  @@index([courierId])
 }
 
 model Payment {

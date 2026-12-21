@@ -5,6 +5,11 @@ export const CATALOG_CATEGORY_LABELS: Record<OrderCatalogCategory, string> = {
   WORK_TYPE: "סוג עבודה",
   SHADE: "צבע / Shade",
   BILLABLE: "פריט מחירון",
+  DESIGNER: "מעצב",
+  PRINTER: "מדפסת",
+  PRINT_MATERIAL: "חומר הדפסה",
+  MILLING_MACHINE: "מחרטה",
+  MILLING_MATERIAL: "חומר חריטה",
 };
 
 /** Legacy hardcoded labels — fallback for historic codes missing from catalog. */

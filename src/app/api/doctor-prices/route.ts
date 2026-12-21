@@ -1,13 +1,23 @@
 import { AppError } from "@/lib/errors/app-error";
 import { appDataService } from "@/lib/services/app-data.service";
 import { jsonError, jsonOk, parseJsonBody } from "@/lib/api/response";
-import { assertCanManageOrderCatalog, requireSessionUser } from "@/lib/rbac";
+import { assertCanManageOrderCatalog, logForbiddenAttempt, requireSessionUser } from "@/lib/rbac";
+import { canCreateOrders, isDoctorPortalUser } from "@/lib/permissions";
+import { prisma } from "@/lib/prisma";
 
 export async function GET(request: Request) {
   try {
-    await requireSessionUser();
+    const user = await requireSessionUser();
     const url = new URL(request.url);
-    const doctorId = url.searchParams.get("doctorId") ?? undefined;
+    let doctorId = url.searchParams.get("doctorId") ?? undefined;
+    if (isDoctorPortalUser(user)) {
+      const linked = await prisma.doctor.findFirst({ where: { userId: user.id }, select: { id: true } });
+      if (!linked) throw new AppError("FORBIDDEN", "לא נמצא פרופיל רופא מקושר", 403);
+      doctorId = linked.id;
+    } else if (!canCreateOrders(user)) {
+      await logForbiddenAttempt({ user, action: "DOCTOR_PRICES_VIEW" });
+      throw new AppError("FORBIDDEN", "אין הרשאה לצפות במחירונים", 403);
+    }
     const prices = await appDataService.listDoctorPrices(doctorId);
     return jsonOk({ prices });
   } catch (error) {

@@ -1,5 +1,5 @@
-import { AppError } from "@/lib/errors/app-error";
 import { jsonError, jsonOk, parseJsonBody } from "@/lib/api/response";
+import { getAccessibleOrderFile } from "@/lib/orders/assert-order-file-access";
 import { assertCanUploadOrderFile, requireSessionUser } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { deleteFile, STORAGE_BUCKETS } from "@/lib/supabase/storage";
@@ -24,8 +24,7 @@ export async function PATCH(
       notes?: string | null;
     }>(request);
 
-    const existing = await prisma.orderFile.findUnique({ where: { id: fileId } });
-    if (!existing) throw new AppError("NOT_FOUND", "קובץ לא נמצא", 404);
+    await getAccessibleOrderFile(user, fileId);
 
     const updated = await prisma.orderFile.update({
       where: { id: fileId },
@@ -59,8 +58,7 @@ export async function DELETE(
     await assertCanUploadOrderFile(user);
     const { fileId } = await context.params;
 
-    const existing = await prisma.orderFile.findUnique({ where: { id: fileId } });
-    if (!existing) throw new AppError("NOT_FOUND", "קובץ לא נמצא", 404);
+    const existing = await getAccessibleOrderFile(user, fileId);
 
     if (existing.storagePath) {
       try {

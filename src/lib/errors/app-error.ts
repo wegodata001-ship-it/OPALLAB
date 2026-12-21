@@ -7,6 +7,7 @@ export type AppErrorCode =
   | "DATABASE_ERROR"
   | "STORAGE_ERROR"
   | "UPLOAD_ERROR"
+  | "RATE_LIMITED"
   | "INTERNAL_ERROR";
 
 export class AppError extends Error {

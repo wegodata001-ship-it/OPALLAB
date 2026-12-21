@@ -2,7 +2,10 @@ import "dotenv/config";
 import { resetDatabaseToBase } from "../src/lib/db/reset-to-base";
 import { prisma } from "../src/lib/prisma";
 
+import { requireUnsafeOptIn } from "./require-unsafe-opt-in";
+
 async function main() {
+  requireUnsafeOptIn("reset-to-base");
   console.log("=== OPAL LAB — Reset to BASE ===\n");
   const result = await resetDatabaseToBase();
 

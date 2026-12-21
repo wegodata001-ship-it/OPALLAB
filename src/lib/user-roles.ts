@@ -12,6 +12,7 @@ const ROLE_PRIORITY: UserRole[] = [
   "PACKAGING",
   "DOCTOR",
   "ASSISTANT",
+  "COURIER",
 ];
 
 export function getUserRoles(user: Pick<User, "role" | "roles">): UserRole[] {
@@ -77,6 +78,16 @@ export function isAssistantUser(user: Pick<User, "role" | "roles">): boolean {
 export function isAssistantOnlyUser(user: Pick<User, "role" | "roles">): boolean {
   const roles = getUserRoles(user);
   return roles.length > 0 && roles.every((r) => r === "ASSISTANT");
+}
+
+export function isCourierUser(user: Pick<User, "role" | "roles">): boolean {
+  return userHasRole(user, "COURIER");
+}
+
+/** Courier with no lab/admin/doctor role — sees only the courier personal area. */
+export function isCourierOnlyUser(user: Pick<User, "role" | "roles">): boolean {
+  const roles = getUserRoles(user);
+  return roles.length > 0 && roles.every((r) => r === "COURIER");
 }
 
 export function isSystemAdminUser(user: Pick<User, "role" | "roles">): boolean {

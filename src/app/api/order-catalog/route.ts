@@ -27,6 +27,7 @@ export async function POST(request: Request) {
       color?: string | null;
       group?: string | null;
       sortOrder?: number;
+      description?: string | null;
     }>(request);
     if (!body.category) throw new AppError("VALIDATION_ERROR", "חסרה קטגוריה", 400);
     const option = await appDataService.createOrderCatalogOption(body);
@@ -47,6 +48,7 @@ export async function PATCH(request: Request) {
       group?: string | null;
       isActive?: boolean;
       sortOrder?: number;
+      description?: string | null;
       category?: OrderCatalogCategory;
       orderedIds?: string[];
     }>(request);
@@ -64,6 +66,7 @@ export async function PATCH(request: Request) {
       group: body.group,
       isActive: body.isActive,
       sortOrder: body.sortOrder,
+      description: body.description,
     });
     return jsonOk({ option });
   } catch (error) {

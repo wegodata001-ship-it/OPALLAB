@@ -34,8 +34,13 @@ export async function GET(request: Request) {
     const from = parseDate(url.searchParams.get("from"));
     const to = parseDate(url.searchParams.get("to"));
     const partId = url.searchParams.get("partId") ?? undefined;
+    const inventoryViewer = canAccessModule(user, "inventory");
     if (url.searchParams.get("history") === "1") {
+      if (!inventoryViewer) throw new AppError("FORBIDDEN", "אין הרשאה לצפות בתנועות מלאי", 403);
       return jsonOk({ movements: await listDoctorPartMovements({ partId, from, to }) });
+    }
+    if (!inventoryViewer) {
+      return jsonOk({ parts: await listDoctorParts(), summary: null, canEdit: false });
     }
     const [parts, summary] = await Promise.all([listDoctorParts(), doctorPartSummary(from, to)]);
     return jsonOk({ parts, summary, canEdit: isSystemAdminUser(user) && canAccessModule(user, "inventory") });

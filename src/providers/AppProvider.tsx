@@ -120,7 +120,7 @@ interface AppContextValue {
   createShipment: (
     orderId: string,
     deliveryNote: string,
-    courier?: { name: string; phone: string },
+    courier?: { id?: string; name: string; phone: string },
     signature?: { dataUrl: string; signerName?: string | null; deviceId?: string | null } | null,
   ) => Promise<Shipment>;
   updateInventoryItem: (id: string, updates: Partial<InventoryItem>) => Promise<void>;
@@ -442,7 +442,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const createShipment = useCallback(async (
     orderId: string,
     deliveryNote: string,
-    courier?: { name: string; phone: string },
+    courier?: { id?: string; name: string; phone: string },
     signature?: { dataUrl: string; signerName?: string | null; deviceId?: string | null } | null,
   ) => {
     if (!currentUser) throw new Error("נדרשת התחברות");

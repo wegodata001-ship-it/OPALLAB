@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     const body = await parseJsonBody<{
       orderId: string;
       deliveryNote: string;
-      courier?: { name: string; phone: string };
+      courier?: { id?: string; name: string; phone: string };
       signature?: {
         dataUrl: string;
         signerName?: string | null;

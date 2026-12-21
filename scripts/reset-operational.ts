@@ -6,7 +6,10 @@ import "dotenv/config";
 import { prisma } from "../src/lib/prisma";
 import { ResetSystemService } from "../src/lib/system/reset-system.service";
 
+import { requireUnsafeOptIn } from "./require-unsafe-opt-in";
+
 async function main() {
+  requireUnsafeOptIn("reset-operational");
   const actor =
     (await prisma.user.findFirst({
       where: {

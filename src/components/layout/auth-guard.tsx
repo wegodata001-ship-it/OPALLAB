@@ -12,6 +12,7 @@ const PATH_MODULE: Record<string, AppModule> = {
   "/orders": "orders",
   "/calendar": "calendar",
   "/workflow": "workflow",
+  "/viewer-v2": "orders",
   "/inventory": "inventory",
   "/accounts": "accounts",
   "/shipping": "shipping",
@@ -22,6 +23,7 @@ const PATH_MODULE: Record<string, AppModule> = {
   "/my-attendance": "my-attendance",
   "/attendance-management": "attendance-management",
   "/assistant": "assistant-attendance",
+  "/courier": "courier",
   // Legacy URLs redirect into attendance-management
   "/trusted-devices": "attendance-management",
   "/system": "attendance-management",

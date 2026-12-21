@@ -1,3 +1,5 @@
+import { signDeliveryPdfToken } from "@/lib/shipping/public-pdf-token";
+
 export function buildDeliveryReadyWhatsAppMessage(input: {
   orderNumber: string;
   pdfPublicUrl: string;
@@ -23,8 +25,12 @@ export function buildWaMeUrl(phoneDigits: string, text: string): string {
   return `https://wa.me/${phoneDigits}?text=${encodeURIComponent(text)}`;
 }
 
+export function buildPublicDeliveryPdfPath(serialNumber: string): string {
+  const serial = serialNumber.trim();
+  const token = signDeliveryPdfToken(serial);
+  return `/files/orders/${encodeURIComponent(`${serial}.pdf`)}?t=${token}`;
+}
+
 export function buildPublicDeliveryPdfUrl(origin: string, serialNumber: string): string {
-  const base = origin.replace(/\/$/, "");
-  const file = `${serialNumber.trim()}.pdf`;
-  return `${base}/files/orders/${encodeURIComponent(file)}`;
+  return `${origin.replace(/\/$/, "")}${buildPublicDeliveryPdfPath(serialNumber)}`;
 }

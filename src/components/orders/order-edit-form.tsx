@@ -48,6 +48,7 @@ export function OrderEditForm({ order, onDone }: OrderEditFormProps) {
   const { doctors, updateOrder, orderCatalog, refreshQuiet } = useApp();
   const [doctorName, setDoctorName] = useState(order.doctor?.name ?? "");
   const [patientName, setPatientName] = useState(order.patient.name);
+  const [patientIdNumber, setPatientIdNumber] = useState(order.patient.idNumber ?? "");
   const [patientAge, setPatientAge] = useState(order.patient.age?.toString() ?? "");
   const [patientGender, setPatientGender] = useState<Gender | "">(order.patient.gender ?? "");
   const [shade, setShade] = useState(order.shade ?? "");
@@ -175,6 +176,7 @@ export function OrderEditForm({ order, onDone }: OrderEditFormProps) {
       doctorId: matched?.id,
       doctorName: doctorName.trim(),
       patientName: patientName.trim(),
+      patientIdNumber: patientIdNumber.trim() || null,
       patientAge: patientAge ? parseInt(patientAge) : null,
       patientGender: patientGender || null,
       shade: shade || null,
@@ -243,6 +245,17 @@ export function OrderEditForm({ order, onDone }: OrderEditFormProps) {
           <div>
             <Label>שם המטופל</Label>
             <Input value={patientName} onChange={(e) => setPatientName(e.target.value)} />
+          </div>
+          <div>
+            <Label>ת.ז מטופל</Label>
+            <Input
+              value={patientIdNumber}
+              onChange={(e) => setPatientIdNumber(e.target.value)}
+              inputMode="numeric"
+              dir="ltr"
+              maxLength={20}
+              placeholder="אופציונלי"
+            />
           </div>
           <div>
             <Label>גיל</Label>

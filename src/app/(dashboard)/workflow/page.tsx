@@ -11,7 +11,12 @@ import { useApp } from "@/providers/AppProvider";
 import { StatusBadge } from "@/components/orders/status-badge";
 import { ORDER_STATUS_LABELS } from "@/lib/constants/labels";
 import { formatDate, formatDateTime } from "@/lib/utils";
-import { Check, Circle, Loader2, RotateCcw } from "lucide-react";
+import { Check, Circle, Loader2, RotateCcw, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { ProductionStagePicks } from "@/components/workflow/ProductionStagePicks";
+import { isProductionPickStage } from "@/lib/workflow/production-picks";
+import { matchesOrderSearch, ORDER_SEARCH_PLACEHOLDER } from "@/lib/orders/order-search";
+import { formatPatientDisplay } from "@/lib/orders/patient-id";
 import type { DateRange, OrderWithRelations } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -33,9 +38,10 @@ import { isSystemAdminUser } from "@/lib/user-roles";
 import { shippingLog } from "@/lib/shipping/action-log";
 
 export default function WorkflowPage() {
-  const { orders, currentUser, completeStage, undoStage, adminCompleteProduction, users } =
+  const { orders, currentUser, completeStage, undoStage, adminCompleteProduction, users, refreshQuiet } =
     useApp();
   const [dateRange, setDateRange] = useState<DateRange>({ from: null, to: null });
+  const [search, setSearch] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -86,7 +92,9 @@ export default function WorkflowPage() {
   const visibleStages = PRODUCTION_STAGES;
 
   const activeOrders = filterByDateRange(
-    orders.filter((o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status)),
+    orders.filter(
+      (o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status) && matchesOrderSearch(o, search),
+    ),
     (o) => o.entryDate,
     dateRange,
   );
@@ -134,7 +142,18 @@ export default function WorkflowPage() {
         }
       />
 
-      <DateRangeFilter value={dateRange} onChange={setDateRange} className="mb-4" />
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+        <div className="relative flex-1">
+          <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <Input
+            placeholder={ORDER_SEARCH_PLACEHOLDER}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pr-10"
+          />
+        </div>
+        <DateRangeFilter value={dateRange} onChange={setDateRange} />
+      </div>
 
       {actionError && (
         <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -161,7 +180,7 @@ export default function WorkflowPage() {
                 <Link href={`/orders/${order.id}`} className="hover:text-opal-gold transition-colors">
                   <p className="text-xl font-bold pl-8 lg:pl-0">{order.serialNumber}</p>
                 </Link>
-                <p className="text-sm text-slate-300 mt-1">{order.patient.name}</p>
+                <p className="text-sm text-slate-300 mt-1">{formatPatientDisplay(order.patient)}</p>
                 <p className="text-xs text-slate-400">{order.doctor?.name ?? "—"}</p>
                 <div className="mt-3">
                   <StatusBadge status={order.status} />
@@ -320,11 +339,22 @@ export default function WorkflowPage() {
                             <p className="text-[10px] text-slate-400">ממתין</p>
                           </div>
                         )}
+                        {isProductionPickStage(stage.status) && (
+                          <ProductionStagePicks
+                            orderId={order.id}
+                            stage={stage.status}
+                            selections={order.productionSelections ?? []}
+                            canRecord={hasStageCompletionRole(currentUser, stage.status)}
+                            onChanged={refreshQuiet}
+                          />
+                        )}
                         {isMaterialStage(stage.status) && (
                           <MaterialStageUses
                             orderId={order.id}
                             stage={stage.status}
-                            canRecord={hasStageCompletionRole(currentUser, stage.status)}
+                            canRecord={
+                              stage.status !== "DESIGN" && hasStageCompletionRole(currentUser, stage.status)
+                            }
                             uses={materialUses.filter((use) => use.orderId === order.id && use.stage === stage.status)}
                             onChanged={() => void reloadMaterialUses()}
                           />

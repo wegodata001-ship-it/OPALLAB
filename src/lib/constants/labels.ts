@@ -22,6 +22,7 @@ export const USER_ROLE_LABELS: Record<UserRole, string> = {
   DOCTOR: "רופא",
   OWNER: "בעלים",
   ASSISTANT: "סייעת",
+  COURIER: "שליח",
 };
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {

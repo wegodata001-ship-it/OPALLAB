@@ -9,7 +9,8 @@ export type UserRole =
   | "PACKAGING"
   | "DOCTOR"
   | "OWNER"
-  | "ASSISTANT";
+  | "ASSISTANT"
+  | "COURIER";
 
 export type Gender = "MALE" | "FEMALE";
 
@@ -17,7 +18,19 @@ export type MaterialType = string;
 
 export type WorkType = string;
 
-export type OrderCatalogCategory = "MATERIAL" | "WORK_TYPE" | "SHADE" | "BILLABLE";
+export type ProductionPickCategory =
+  | "DESIGNER"
+  | "PRINTER"
+  | "PRINT_MATERIAL"
+  | "MILLING_MACHINE"
+  | "MILLING_MATERIAL";
+
+export type OrderCatalogCategory =
+  | "MATERIAL"
+  | "WORK_TYPE"
+  | "SHADE"
+  | "BILLABLE"
+  | ProductionPickCategory;
 
 export interface OrderCatalogOption {
   id: string;
@@ -29,7 +42,26 @@ export interface OrderCatalogOption {
   sortOrder: number;
   isActive: boolean;
   isSystem: boolean;
+  imagePath?: string | null;
+  /** Signed URL for imagePath (runtime). */
+  imageUrl?: string | null;
+  description?: string | null;
   createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Designer / printer / material / machine recorded on an order's production stage. */
+export interface OrderProductionSelection {
+  id: string;
+  orderId: string;
+  stage: string;
+  kind: ProductionPickCategory;
+  optionId?: string | null;
+  label: string;
+  imagePath?: string | null;
+  imageUrl?: string | null;
+  recordedById: string;
+  recordedAt: Date;
   updatedAt: Date;
 }
 
@@ -209,6 +241,7 @@ export interface UpdateDoctorInput {
 
 export interface Courier {
   id: string;
+  userId?: string | null;
   name: string;
   phone: string;
   address?: string | null;
@@ -218,6 +251,8 @@ export interface Courier {
 export interface Patient {
   id: string;
   name: string;
+  /** ת.ז — string (leading zeros). Redacted for production staff. */
+  idNumber?: string | null;
   age?: number | null;
   gender?: Gender | null;
   createdAt: Date;
@@ -402,6 +437,15 @@ export interface Shipment {
   deliveredAt?: Date | null;
   courierName?: string | null;
   courierPhone?: string | null;
+  courierId?: string | null;
+  arrivedAt?: Date | null;
+  arrivedByUserId?: string | null;
+  arrivalPhotoPath?: string | null;
+  /** Signed URL for the arrival proof photo (runtime). */
+  arrivalPhotoUrl?: string | null;
+  arrivalLatitude?: number | null;
+  arrivalLongitude?: number | null;
+  arrivalNotes?: string | null;
   notes?: string | null;
   createdAt: Date;
   recipientSignaturePath?: string | null;
@@ -521,12 +565,14 @@ export interface OrderWithRelations extends Order {
   splintType?: SplintType | null;
   /** All selected splint types resolved for display. */
   splintTypes?: SplintType[];
+  productionSelections?: OrderProductionSelection[];
 }
 
 export interface CreateOrderInput {
   doctorId?: string;
   doctorName?: string;
   patientName?: string;
+  patientIdNumber?: string | null;
   patientAge?: number;
   patientGender?: Gender;
   shade?: string;
@@ -559,6 +605,7 @@ export interface UpdateOrderInput {
   doctorId?: string;
   doctorName?: string;
   patientName?: string;
+  patientIdNumber?: string | null;
   patientAge?: number | null;
   patientGender?: Gender | null;
   shade?: string | null;

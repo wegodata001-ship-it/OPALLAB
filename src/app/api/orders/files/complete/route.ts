@@ -3,6 +3,9 @@ import { jsonError, jsonOk, parseJsonBody } from "@/lib/api/response";
 import { withServerTiming } from "@/lib/api/with-timing";
 import { assertCanUploadOrderFile, requireSessionUser } from "@/lib/rbac";
 import { completeOrderFileUpload } from "@/lib/orders/order-file-upload";
+import { assertCanAccessOrder } from "@/lib/orders/assert-order-file-access";
+import { sanitizePathSegment } from "@/lib/orders/order-file-taxonomy";
+import { prisma } from "@/lib/prisma";
 import type { OrderFileCategory } from "@/lib/orders/order-file-taxonomy";
 import type { FileType, OrderFileModelMeta } from "@/lib/types";
 
@@ -58,6 +61,15 @@ export async function POST(request: Request) {
       !body.fileType
     ) {
       throw new AppError("VALIDATION_ERROR", "חסרים פרטים להשלמת ההעלאה", 400);
+    }
+    await assertCanAccessOrder(user, body.orderId);
+    const order = await prisma.order.findUnique({
+      where: { id: body.orderId },
+      select: { serialNumber: true },
+    });
+    const expectedPrefix = order ? `Orders/${sanitizePathSegment(order.serialNumber)}/` : null;
+    if (!expectedPrefix || !body.storagePath.startsWith(expectedPrefix) || body.storagePath.includes("..")) {
+      throw new AppError("VALIDATION_ERROR", "נתיב קובץ אינו שייך להזמנה", 400);
     }
 
     const file = await completeOrderFileUpload({

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Eye, EyeOff, GripVertical, Pencil, Plus, Trash2 } from "lucide-react";
+import { Eye, EyeOff, GripVertical, ImageIcon, ImageOff, Pencil, Plus, Trash2, Type } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import { apiDelete, apiPatch, apiPost } from "@/lib/api/client";
 import { CATALOG_CATEGORY_LABELS } from "@/lib/orders/order-catalog";
 import type { OrderCatalogCategory, OrderCatalogOption } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { CATALOG_IMAGE_ONLY, isImageOnlyOption } from "@/lib/orders/catalog-display";
 
 type Props = {
   open: boolean;
@@ -16,9 +17,11 @@ type Props = {
   options: OrderCatalogOption[];
   onClose: () => void;
   onChanged: () => void | Promise<void>;
+  /** Production pick-lists: per-option image upload + image-only display toggle. */
+  withImages?: boolean;
 };
 
-export function CatalogManageModal({ open, category, options, onClose, onChanged }: Props) {
+export function CatalogManageModal({ open, category, options, onClose, onChanged, withImages = false }: Props) {
   const [rows, setRows] = useState<OrderCatalogOption[]>([]);
   const [newLabel, setNewLabel] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
@@ -105,6 +108,40 @@ export function CatalogManageModal({ open, category, options, onClose, onChanged
     }
   };
 
+  const onUploadImage = async (row: OrderCatalogOption, file: File | null) => {
+    setBusy(true);
+    setError("");
+    try {
+      const form = new FormData();
+      form.set("id", row.id);
+      if (file) form.set("file", file);
+      const res = await fetch("/api/order-catalog/image", { method: "POST", body: form, credentials: "include" });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.success) throw new Error(body?.error?.message || "העלאת התמונה נכשלה");
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "העלאת התמונה נכשלה");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onToggleImageOnly = async (row: OrderCatalogOption) => {
+    setBusy(true);
+    setError("");
+    try {
+      await apiPatch("/api/order-catalog", {
+        id: row.id,
+        group: isImageOnlyOption(row) ? null : CATALOG_IMAGE_ONLY,
+      });
+      await onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "עדכון נכשל");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const onDelete = async (row: OrderCatalogOption) => {
     if (!window.confirm(`למחוק / להסתיר את «${row.label}»?`)) return;
     setBusy(true);
@@ -170,6 +207,33 @@ export function CatalogManageModal({ open, category, options, onClose, onChanged
                 <GripVertical className="h-4 w-4" />
               </span>
 
+              {withImages && (
+                <label
+                  className={cn(
+                    "flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-md border bg-slate-50",
+                    busy && "pointer-events-none opacity-50",
+                  )}
+                  title="העלאת תמונה"
+                >
+                  {row.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={row.imageUrl} alt="" className="h-full w-full object-contain" />
+                  ) : (
+                    <ImageIcon className="h-4 w-4 text-slate-400" />
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] ?? null;
+                      e.target.value = "";
+                      if (file) void onUploadImage(row, file);
+                    }}
+                  />
+                </label>
+              )}
+
               {editId === row.id ? (
                 <Input
                   className="flex-1"
@@ -181,7 +245,33 @@ export function CatalogManageModal({ open, category, options, onClose, onChanged
                 <span className="min-w-0 flex-1 truncate font-medium text-slate-800">
                   {row.label}
                   {!row.isActive && <span className="mr-1 text-[10px] text-slate-400">(מוסתר)</span>}
+                  {withImages && isImageOnlyOption(row) && (
+                    <span className="mr-1 text-[10px] text-slate-400">(תמונה בלבד)</span>
+                  )}
                 </span>
+              )}
+
+              {withImages && row.imagePath && (
+                <>
+                  <button
+                    type="button"
+                    className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                    onClick={() => void onToggleImageOnly(row)}
+                    aria-label={isImageOnlyOption(row) ? "הצג תמונה וטקסט" : "הצג תמונה בלבד"}
+                    title={isImageOnlyOption(row) ? "הצג תמונה וטקסט" : "הצג תמונה בלבד"}
+                  >
+                    {isImageOnlyOption(row) ? <Type className="h-3.5 w-3.5" /> : <ImageIcon className="h-3.5 w-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                    onClick={() => void onUploadImage(row, null)}
+                    aria-label="הסר תמונה"
+                    title="הסר תמונה"
+                  >
+                    <ImageOff className="h-3.5 w-3.5" />
+                  </button>
+                </>
               )}
 
               {editId === row.id ? (

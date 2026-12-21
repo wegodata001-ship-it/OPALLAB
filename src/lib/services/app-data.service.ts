@@ -23,6 +23,8 @@ import {
   mapUser,
   ORDER_INCLUDE,
   serializeCompletedStages,
+  signCatalogImages,
+  mapProductionSelection,
   verifyPassword,
 } from "@/lib/mappers/prisma-to-app";
 import type {
@@ -89,7 +91,27 @@ import {
 } from "@/lib/orders/order-file-taxonomy";
 import { parseSlotFromNotes } from "@/lib/orders/upload-slots";
 import { defaultLabSettings } from "@/lib/constants/lab-settings";
-import { filterSnapshotForUser, buildOrderWhereForUser } from "@/lib/access-control";
+import { filterSnapshotForUser, buildOrderWhereForUser, canViewPatientIdNumber } from "@/lib/access-control";
+import { isDoctorPortalUser } from "@/lib/permissions";
+import { resolveCourierId } from "@/lib/services/courier.service";
+import { logForbiddenAttempt } from "@/lib/rbac";
+import { hasStageCompletionRole } from "@/lib/workflow-permissions";
+import {
+  isProductionPickCategory,
+  PRODUCTION_PICK_LABEL_MAX,
+  stageForPickCategory,
+} from "@/lib/workflow/production-picks";
+import type { OrderProductionSelection, ProductionPickCategory } from "@/lib/types";
+
+export interface OrderSearchResult {
+  id: string;
+  serialNumber: string;
+  status: OrderStatus;
+  entryDate: Date;
+  patientName: string;
+  patientIdNumber: string | null;
+  doctorName: string | null;
+}
 import {
   assertOrderPriceReadyForBilling,
   auditOrderWorkChargeCreated,
@@ -103,9 +125,30 @@ import { writeAuditLog } from "@/lib/audit-log";
 import { createAuthUser, deleteAuthUser, updateAuthUser } from "@/lib/supabase/auth-admin";
 import { normalizeUserRoles, primaryRole, isSystemAdminUser, isDoctorUser, canDeleteOrders } from "@/lib/user-roles";
 import { assertUserCanBeDeleted } from "@/lib/people/protected-users";
+import { assertPasswordPolicy } from "@/lib/auth/password-policy";
+import { normalizePatientIdNumber } from "@/lib/orders/patient-id";
 import { uploadAudit } from "@/lib/orders/upload-audit";
 import { normalizeSplintTypeIds, primarySplintTypeId, syncWorkTypesWithSplint } from "@/lib/orders/splint-types";
 import type { AuditLogEntry, Warehouse } from "@/lib/types";
+
+function isDoctorOnlyActor(actor: User | null | undefined): actor is User {
+  return Boolean(actor && isDoctorUser(actor) && !isSystemAdminUser(actor));
+}
+
+/** Doctors never set prices — the server recomputes from the doctor's price book. */
+function withoutClientPricing<T extends CreateOrderInput | UpdateOrderInput>(input: T): T {
+  return {
+    ...input,
+    totalPrice: undefined,
+    calculatedPrice: undefined,
+    priceLines: undefined,
+    priceUnit: undefined,
+    priceQuantity: undefined,
+    priceManuallyEdited: undefined,
+    pricePerJaw: undefined,
+    jawCount: undefined,
+  } as T;
+}
 
 function resolveOrderBridgeGroups(
   _selectedTeeth: number[] | undefined,
@@ -404,12 +447,19 @@ export class AppDataService {
       }),
     ]);
 
+    const mappedOrders = await Promise.all(orders.map(mapOrderWithRelations));
+    const mappedCatalog = orderCatalog.map(mapOrderCatalogOption);
+    await signCatalogImages([
+      ...mappedCatalog,
+      ...mappedOrders.flatMap((o) => o.productionSelections ?? []),
+    ]);
+
     return {
       users: users.map(mapUser),
       doctors: doctors.map(mapDoctor),
       couriers: couriers.map(mapCourier),
       payments: payments.map(mapPayment),
-      orders: await Promise.all(orders.map(mapOrderWithRelations)),
+      orders: mappedOrders,
       inventory: await Promise.all(inventory.map(mapInventoryItem)),
       inventoryCategories: inventoryCategories.map(mapInventoryCategory),
       movements: movements.map(mapInventoryMovement),
@@ -419,7 +469,7 @@ export class AppDataService {
       warehouses,
       auditLogs: [],
       splintTypes: splintTypes.map(mapSplintType),
-      orderCatalog: orderCatalog.map(mapOrderCatalogOption),
+      orderCatalog: mappedCatalog,
       doctorPrices: doctorPrices.map((row) => ({
         id: row.id,
         doctorId: row.doctorId,
@@ -444,11 +494,12 @@ export class AppDataService {
     return filterSnapshotForUser(snapshot, user);
   }
 
-  async createOrder(input: CreateOrderInput, userId: string): Promise<Order> {
+  async createOrder(rawInput: CreateOrderInput, userId: string): Promise<Order> {
     const now = new Date();
+    const actor = await this.getUserById(userId);
+    const input = isDoctorOnlyActor(actor) ? withoutClientPricing(rawInput) : rawInput;
     const patientName = input.patientName?.trim() || "לא צוין";
     const doctorName = input.doctorName?.trim() || "לא צוין";
-    const actor = await this.getUserById(userId);
 
     return prisma.$transaction(async (tx) => {
       let doctorId = input.doctorId;
@@ -484,6 +535,7 @@ export class AppDataService {
       const patient = await tx.patient.create({
         data: {
           name: patientName,
+          idNumber: normalizePatientIdNumber(input.patientIdNumber) ?? null,
           age: input.patientAge ?? null,
           gender: input.patientGender ?? null,
         },
@@ -679,11 +731,20 @@ export class AppDataService {
   }
 
   /** Persist form fields on a draft without finalizing. */
-  async updateDraftOrder(input: UpdateOrderInput, userId: string): Promise<Order> {
-    const order = await prisma.order.findUnique({ where: { id: input.orderId } });
+  async updateDraftOrder(rawInput: UpdateOrderInput, userId: string): Promise<Order> {
+    const order = await prisma.order.findUnique({ where: { id: rawInput.orderId } });
     if (!order) throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
     if (order.status !== "DRAFT") {
       throw new AppError("VALIDATION_ERROR", "ניתן לעדכן טיוטה בלבד", 400);
+    }
+    let input = rawInput;
+    const actor = await this.getUserById(userId);
+    if (isDoctorOnlyActor(actor)) {
+      const linked = await prisma.doctor.findFirst({ where: { userId } });
+      if (!linked || order.doctorId !== linked.id) {
+        throw new AppError("FORBIDDEN", "אין גישה לטיוטה זו", 403);
+      }
+      input = { ...withoutClientPricing(rawInput), doctorId: linked.id, doctorName: undefined };
     }
     await this.updateOrder(input, userId);
     const updated = await prisma.order.findUniqueOrThrow({ where: { id: input.orderId } });
@@ -693,9 +754,10 @@ export class AppDataService {
   /**
    * Convert a draft into a real order. Existing uploaded files stay attached.
    */
-  async finalizeDraftOrder(input: CreateOrderInput & { orderId: string }, userId: string): Promise<Order> {
+  async finalizeDraftOrder(rawInput: CreateOrderInput & { orderId: string }, userId: string): Promise<Order> {
     const now = new Date();
     const actor = await this.getUserById(userId);
+    const input = isDoctorOnlyActor(actor) ? withoutClientPricing(rawInput) : rawInput;
 
     const fileCountBefore = await prisma.orderFile.count({
       where: { orderId: input.orderId, isCurrent: true },
@@ -723,6 +785,9 @@ export class AppDataService {
       if (actor && isDoctorUser(actor) && !isSystemAdminUser(actor)) {
         const linked = await tx.doctor.findFirst({ where: { userId } });
         if (!linked) throw new AppError("FORBIDDEN", "לא נמצא פרופיל רופא מקושר", 403);
+        if (existing.doctorId && existing.doctorId !== linked.id) {
+          throw new AppError("FORBIDDEN", "אין גישה לטיוטה זו", 403);
+        }
         doctorId = linked.id;
       }
 
@@ -748,10 +813,12 @@ export class AppDataService {
       }
 
       const patientName = input.patientName?.trim() || "לא צוין";
+      const patientIdNumber = normalizePatientIdNumber(input.patientIdNumber);
       await tx.patient.update({
         where: { id: existing.patientId },
         data: {
           name: patientName,
+          ...(patientIdNumber !== undefined ? { idNumber: patientIdNumber } : {}),
           age: input.patientAge ?? null,
           gender: input.patientGender ?? null,
           updatedAt: now,
@@ -1244,6 +1311,135 @@ export class AppDataService {
     });
   }
 
+  /**
+   * Unified order search (patient name / patient ID / doctor name / serial), scoped by
+   * `buildOrderWhereForUser` — doctors only ever match their own orders. Patient ID is only
+   * searchable and returned for users allowed to see it.
+   */
+  async searchOrders(user: User, rawQuery: string, limit = 50): Promise<OrderSearchResult[]> {
+    const q = rawQuery.trim().slice(0, 80);
+    if (q.length < 2) return [];
+    const doctors = await prisma.doctor.findMany({ select: { id: true, userId: true } });
+    const scope = buildOrderWhereForUser(user, doctors);
+    const isOrderDoctor = isDoctorPortalUser(user);
+    const showIdNumber = canViewPatientIdNumber(user) || isOrderDoctor;
+    const idQuery = q.replace(/[\s-]+/g, "");
+
+    const or: Prisma.OrderWhereInput[] = [
+      { serialNumber: { contains: q, mode: "insensitive" } },
+      { patient: { name: { contains: q, mode: "insensitive" } } },
+      { doctor: { name: { contains: q, mode: "insensitive" } } },
+    ];
+    if (showIdNumber && idQuery) {
+      or.push({ patient: { idNumber: { contains: idQuery } } });
+    }
+
+    const rows = await prisma.order.findMany({
+      where: {
+        AND: [{ status: { notIn: ["DRAFT", "DELETED"] } }, ...(scope ? [scope] : []), { OR: or }],
+      },
+      select: {
+        id: true,
+        serialNumber: true,
+        status: true,
+        entryDate: true,
+        patient: { select: { name: true, idNumber: true } },
+        doctor: { select: { name: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: Math.min(Math.max(limit, 1), 100),
+    });
+
+    return rows.map((r) => ({
+      id: r.id,
+      serialNumber: r.serialNumber,
+      status: r.status as OrderStatus,
+      entryDate: r.entryDate,
+      patientName: r.patient.name,
+      patientIdNumber: showIdNumber ? r.patient.idNumber : null,
+      doctorName: r.doctor?.name ?? null,
+    }));
+  }
+
+  /**
+   * Save the designer / printer / material / machine for a production stage.
+   * Either an active catalog option (`optionId`) or free text (`label`, manual entry).
+   * Does not touch stage completion or order status.
+   */
+  async setProductionSelection(
+    user: User,
+    input: { orderId: string; kind: ProductionPickCategory; optionId?: string | null; label?: string | null },
+  ): Promise<OrderProductionSelection> {
+    if (!isProductionPickCategory(input.kind)) {
+      throw new AppError("VALIDATION_ERROR", "סוג בחירה לא תקין", 400);
+    }
+    const stage = stageForPickCategory(input.kind);
+    if (!hasStageCompletionRole(user, stage)) {
+      await logForbiddenAttempt({ user, action: `PRODUCTION_PICK_${input.kind}`, entityType: "order", entityId: input.orderId });
+      throw new AppError("FORBIDDEN", "אין הרשאה לעדכן שלב ייצור זה", 403);
+    }
+    const order = await prisma.order.findUnique({
+      where: { id: input.orderId },
+      select: { id: true, status: true, serialNumber: true },
+    });
+    if (!order || order.status === "DRAFT" || order.status === "DELETED") {
+      throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
+    }
+
+    let optionId: string | null = null;
+    let label = (input.label ?? "").replace(/\s+/g, " ").trim().slice(0, PRODUCTION_PICK_LABEL_MAX);
+    let imagePath: string | null = null;
+    if (input.optionId) {
+      const option = await prisma.orderCatalogOption.findUnique({ where: { id: input.optionId } });
+      if (!option || option.category !== input.kind || !option.isActive) {
+        throw new AppError("VALIDATION_ERROR", "האפשרות שנבחרה אינה זמינה", 400);
+      }
+      optionId = option.id;
+      label = option.label;
+      imagePath = option.imagePath;
+    }
+    if (!label) throw new AppError("VALIDATION_ERROR", "יש לבחור מהרשימה או להזין ערך ידני", 400);
+
+    const row = await prisma.orderProductionSelection.upsert({
+      where: { orderId_kind: { orderId: order.id, kind: input.kind } },
+      create: { orderId: order.id, stage, kind: input.kind, optionId, label, imagePath, recordedById: user.id },
+      update: { optionId, label, imagePath, recordedById: user.id, recordedAt: new Date() },
+    });
+    await writeAuditLog({
+      userId: user.id,
+      action: "PRODUCTION_PICK_SET",
+      entityType: "order",
+      entityId: order.id,
+      details: { serial: order.serialNumber, stage, kind: input.kind, optionId, label, manual: !optionId },
+    }).catch(() => undefined);
+    const mapped = mapProductionSelection(row);
+    await signCatalogImages([mapped]);
+    return mapped;
+  }
+
+  async clearProductionSelection(user: User, input: { orderId: string; kind: ProductionPickCategory }): Promise<void> {
+    if (!isProductionPickCategory(input.kind)) {
+      throw new AppError("VALIDATION_ERROR", "סוג בחירה לא תקין", 400);
+    }
+    const stage = stageForPickCategory(input.kind);
+    if (!hasStageCompletionRole(user, stage)) {
+      await logForbiddenAttempt({ user, action: `PRODUCTION_PICK_CLEAR_${input.kind}`, entityType: "order", entityId: input.orderId });
+      throw new AppError("FORBIDDEN", "אין הרשאה לעדכן שלב ייצור זה", 403);
+    }
+    const existing = await prisma.orderProductionSelection.findUnique({
+      where: { orderId_kind: { orderId: input.orderId, kind: input.kind } },
+    });
+    if (!existing) return;
+    await prisma.orderProductionSelection.delete({ where: { id: existing.id } });
+    await writeAuditLog({
+      userId: user.id,
+      action: "PRODUCTION_PICK_CLEAR",
+      entityType: "order",
+      entityId: input.orderId,
+      details: { stage, kind: input.kind, previousLabel: existing.label },
+    }).catch(() => undefined);
+  }
+
   async listDeletedOrders(input: {
     q?: string;
     from?: Date | null;
@@ -1348,12 +1544,20 @@ export class AppDataService {
 
       const patient = await tx.patient.findUnique({ where: { id: order.patientId } });
       const patientName = input.patientName?.trim() ?? patient?.name;
+      const patientIdNumber = normalizePatientIdNumber(input.patientIdNumber);
 
-      if (patient && (input.patientName !== undefined || input.patientAge !== undefined || input.patientGender !== undefined)) {
+      if (
+        patient &&
+        (input.patientName !== undefined ||
+          patientIdNumber !== undefined ||
+          input.patientAge !== undefined ||
+          input.patientGender !== undefined)
+      ) {
         await tx.patient.update({
           where: { id: order.patientId },
           data: {
             name: patientName ?? patient.name,
+            ...(patientIdNumber !== undefined ? { idNumber: patientIdNumber } : {}),
             age: input.patientAge !== undefined ? input.patientAge : patient.age,
             gender: input.patientGender !== undefined ? input.patientGender : patient.gender,
             updatedAt: now,
@@ -2012,7 +2216,7 @@ export class AppDataService {
     orderId: string,
     deliveryNote: string,
     userId: string,
-    courier?: { name: string; phone: string },
+    courier?: { id?: string; name: string; phone: string },
     signature?: {
       dataUrl: string;
       signerName?: string | null;
@@ -2057,6 +2261,8 @@ export class AppDataService {
       hasSignature: Boolean(signature?.dataUrl),
     });
 
+    const courierId = await resolveCourierId(courier);
+
     const now = new Date();
     let created;
     let billedResult: { chargeId: string | null; created: boolean; amount: number | null } | null = null as { chargeId: string | null; created: boolean; amount: number | null } | null;
@@ -2071,6 +2277,7 @@ export class AppDataService {
             shippedAt: now,
             courierName: courier.name.trim(),
             courierPhone: courier.phone?.trim() || null,
+            courierId,
           },
         });
 
@@ -2645,7 +2852,9 @@ export class AppDataService {
       where: category ? { category } : undefined,
       orderBy: [{ category: "asc" }, { sortOrder: "asc" }, { label: "asc" }],
     });
-    return rows.map(mapOrderCatalogOption);
+    const mapped = rows.map(mapOrderCatalogOption);
+    await signCatalogImages(mapped);
+    return mapped;
   }
 
   async createOrderCatalogOption(input: {
@@ -2655,6 +2864,7 @@ export class AppDataService {
     color?: string | null;
     group?: string | null;
     sortOrder?: number;
+    description?: string | null;
   }): Promise<OrderCatalogOption> {
     const label = input.label.trim();
     if (!label) throw new AppError("VALIDATION_ERROR", "שם האפשרות נדרש", 400);
@@ -2674,11 +2884,35 @@ export class AppDataService {
         label,
         color: input.color ?? null,
         group: input.group ?? null,
+        description: input.description?.trim() || null,
         sortOrder: input.sortOrder ?? (maxSort._max.sortOrder ?? 0) + 10,
         isActive: true,
         isSystem: false,
       },
     });
+    return mapOrderCatalogOption(row);
+  }
+
+  /** Attach (or clear) an image on a catalog option. Old object is left in Storage for history. */
+  async setOrderCatalogOptionImage(
+    id: string,
+    file: { buffer: Buffer; mimeType: string; fileName: string } | null,
+  ): Promise<OrderCatalogOption> {
+    const existing = await prisma.orderCatalogOption.findUnique({ where: { id } });
+    if (!existing) throw new AppError("NOT_FOUND", "אפשרות לא נמצאה", 404);
+    let imagePath: string | null = null;
+    if (file) {
+      if (!file.mimeType.startsWith("image/")) {
+        throw new AppError("VALIDATION_ERROR", "יש להעלות קובץ תמונה", 400);
+      }
+      if (file.buffer.byteLength > 5 * 1024 * 1024) {
+        throw new AppError("VALIDATION_ERROR", "גודל התמונה מוגבל ל-5MB", 400);
+      }
+      const ext = (file.fileName.split(".").pop() || "jpg").replace(/[^a-z0-9]/gi, "").slice(0, 5) || "jpg";
+      imagePath = buildInventoryImagePath(`catalog/${id}`, `${Date.now()}.${ext}`);
+      await uploadFile(STORAGE_BUCKETS.INVENTORY_IMAGES, imagePath, file.buffer, file.mimeType);
+    }
+    const row = await prisma.orderCatalogOption.update({ where: { id }, data: { imagePath } });
     return mapOrderCatalogOption(row);
   }
 
@@ -2689,6 +2923,7 @@ export class AppDataService {
     group?: string | null;
     isActive?: boolean;
     sortOrder?: number;
+    description?: string | null;
   }): Promise<OrderCatalogOption> {
     const existing = await prisma.orderCatalogOption.findUnique({ where: { id: input.id } });
     if (!existing) throw new AppError("NOT_FOUND", "אפשרות לא נמצאה", 404);
@@ -2698,6 +2933,7 @@ export class AppDataService {
         label: input.label?.trim() || undefined,
         color: input.color !== undefined ? input.color : undefined,
         group: input.group !== undefined ? input.group : undefined,
+        description: input.description !== undefined ? input.description?.trim() || null : undefined,
         isActive: input.isActive,
         sortOrder: input.sortOrder,
       },
@@ -2734,6 +2970,8 @@ export class AppDataService {
       inUse = await prisma.order.count({ where: { shade: existing.code } });
     } else if (existing.category === "BILLABLE") {
       inUse = await prisma.doctorPrice.count({ where: { catalogOptionId: id } });
+    } else {
+      inUse = await prisma.orderProductionSelection.count({ where: { optionId: id } });
     }
 
     if (inUse > 0 || existing.isSystem) {
@@ -3005,6 +3243,7 @@ export class AppDataService {
   async addUser(user: Omit<User, "id" | "createdAt" | "updatedAt">, actorId?: string): Promise<User> {
     const roles = normalizeUserRoles(user.roles?.length ? user.roles : [user.role]);
     const role = primaryRole(roles);
+    assertPasswordPolicy(user.password ?? "");
     const hashed = await hashPassword(user.password);
     let authUserId: string | null = null;
     try {
@@ -3089,6 +3328,7 @@ export class AppDataService {
     }
 
     if (updates.password?.trim()) {
+      assertPasswordPolicy(updates.password);
       data.password = await hashPassword(updates.password);
       if (existing.authUserId) {
         await updateAuthUser(existing.authUserId, { password: updates.password });
@@ -3129,6 +3369,7 @@ export class AppDataService {
     if (!username) throw new AppError("VALIDATION_ERROR", "שם משתמש חובה", 400);
     if (!email) throw new AppError("VALIDATION_ERROR", "אימייל חובה", 400);
     if (!password?.trim()) throw new AppError("VALIDATION_ERROR", "סיסמה חובה", 400);
+    assertPasswordPolicy(password);
     if (input.confirmPassword !== undefined && password !== input.confirmPassword) {
       throw new AppError("VALIDATION_ERROR", "אימות הסיסמה אינו תואם", 400);
     }
@@ -3253,6 +3494,7 @@ export class AppDataService {
       const username = input.username.trim();
       const email = input.email.trim();
       const password = input.password;
+      assertPasswordPolicy(password);
 
       const duplicate = await prisma.user.findFirst({
         where: { OR: [{ username }, { email }] },
@@ -3335,11 +3577,18 @@ export class AppDataService {
   }
 
   async addCourier(courier: Omit<import("@/lib/types").Courier, "id">): Promise<ReturnType<typeof mapCourier>> {
-    return mapCourier(await prisma.courier.create({ data: courier }));
+    const { userId: _userId, ...safe } = courier;
+    void _userId;
+    return mapCourier(await prisma.courier.create({ data: safe }));
   }
 
   async updateCourier(id: string, updates: Partial<import("@/lib/types").Courier>, actorId?: string): Promise<void> {
-    await prisma.courier.update({ where: { id }, data: updates });
+    // Login link is managed only through setCourierLogin.
+    const { id: _id, userId: _userId, ...safe } = updates;
+    void _id;
+    void _userId;
+    updates = safe;
+    await prisma.courier.update({ where: { id }, data: safe });
     if (actorId) {
       await writeAuditLog({
         userId: actorId,
@@ -3496,7 +3745,13 @@ export class AppDataService {
     const courier = await prisma.courier.findUnique({ where: { id } });
     if (!courier) throw new AppError("NOT_FOUND", "שליח לא נמצא", 404);
 
-    await prisma.courier.delete({ where: { id } });
+    // Shipments keep courierName/courierPhone; courierId becomes NULL (FK SetNull).
+    await prisma.$transaction(async (tx) => {
+      if (courier.userId) {
+        await tx.user.update({ where: { id: courier.userId }, data: { isActive: false } });
+      }
+      await tx.courier.delete({ where: { id } });
+    });
 
     await writeAuditLog({
       userId: actorId,
