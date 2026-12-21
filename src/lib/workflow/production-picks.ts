@@ -21,7 +21,7 @@ export const STAGE_PICK_FIELDS: Record<ProductionPickStage, ProductionPickField[
   ],
   MILLING: [
     { kind: "MILLING_MACHINE", prompt: "בחר מחרטה", shortLabel: "מחרטה", gallery: true },
-    { kind: "MILLING_MATERIAL", prompt: "בחר חומר חריטה", shortLabel: "חומר" },
+    { kind: "MILLING_MATERIAL", prompt: "בחר חומר חריטה", shortLabel: "חומר", gallery: true },
   ],
 };
 
