@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Stethoscope } from "lucide-react";
-import { PortalNav, useDoctorPortalData } from "@/components/portal/portal-shared";
+import { useDoctorPortalData } from "@/components/portal/portal-shared";
 
 export default function PortalLayout({ children }: { children: ReactNode }) {
   const { doctor } = useDoctorPortalData();
@@ -15,10 +15,5 @@ export default function PortalLayout({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  return (
-    <div dir="rtl">
-      <PortalNav />
-      {children}
-    </div>
-  );
+  return <div dir="rtl" className="pt-12 lg:pt-0">{children}</div>;
 }

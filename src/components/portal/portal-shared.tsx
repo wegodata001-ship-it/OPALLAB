@@ -1,9 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import type { LucideIcon } from "lucide-react";
-import { Boxes, ClipboardList, Home, Plus, Wallet } from "lucide-react";
 import { useApp } from "@/providers/AppProvider";
 import { cn, formatDate } from "@/lib/utils";
 import { SHIPMENT_DELIVERY_STATE_LABELS } from "@/lib/shipping/delivery-state";
@@ -19,42 +17,6 @@ export function useDoctorPortalData() {
     ? payments.filter((p) => p.doctorId === doctor.id).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     : [];
   return { doctor, orders, payments: doctorPayments, orderCatalog };
-}
-
-const NAV: { href: string; label: string; icon: LucideIcon; exact?: boolean }[] = [
-  { href: "/portal", label: "ראשי", icon: Home, exact: true },
-  { href: "/portal/orders", label: "ההזמנות שלי", icon: ClipboardList },
-  { href: "/portal/new", label: "הזמנה חדשה", icon: Plus },
-  { href: "/portal/inventory", label: "המלאי שלי", icon: Boxes },
-  { href: "/portal/ledger", label: "כרטסת ותשלומים", icon: Wallet },
-];
-
-export function PortalNav() {
-  const pathname = usePathname();
-  return (
-    <nav aria-label="ניווט פורטל רופא" className="-mx-1 mb-5 overflow-x-auto pb-1">
-      <ul className="flex min-w-max gap-2 pl-1 pr-14 lg:pr-1">
-        {NAV.map(({ href, label, icon: Icon, exact }) => {
-          const active = exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
-          return (
-            <li key={href}>
-              <Link
-                href={href}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-medium transition-all",
-                  active ? "bg-opal-gold text-white shadow-md" : "border bg-white text-slate-600 hover:bg-slate-50",
-                )}
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
-  );
 }
 
 export function DoctorDeliveryBadge({ order }: { order: OrderWithRelations }) {
