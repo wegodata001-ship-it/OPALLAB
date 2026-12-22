@@ -53,15 +53,18 @@ function sameName(left: string, right: string) {
 async function zirconiaTargets() {
   const models = await prisma.zirconiaModel.findMany({
     orderBy: { sortOrder: "asc" },
-    include: { variants: { where: { archivedAt: null }, orderBy: { sortOrder: "asc" } } },
+    include: {
+      variants: { where: { archivedAt: null }, orderBy: { sortOrder: "asc" } },
+      colors: { where: { archivedAt: null, variantId: null }, select: { id: true }, take: 1 },
+    },
   });
   const targets: Array<{ id: string; label: string }> = [];
   for (const model of models) {
-    if (model.variants.length === 0) targets.push({ id: `${model.id}:`, label: model.name });
-    else {
-      targets.push({ id: `${model.id}:`, label: `${model.name} · ללא תת-דגם` });
-      for (const variant of model.variants) targets.push({ id: `${model.id}:${variant.id}`, label: `${model.name} · ${variant.name}` });
+    // "Without sub-model" is offered only when colors actually sit directly on the model.
+    if (model.variants.length === 0 || model.colors.length > 0) {
+      targets.push({ id: `${model.id}:`, label: model.variants.length === 0 ? model.name : `${model.name} · ללא תת-דגם` });
     }
+    for (const variant of model.variants) targets.push({ id: `${model.id}:${variant.id}`, label: `${model.name} · ${variant.name}` });
   }
   return targets;
 }
@@ -104,7 +107,7 @@ async function resolveTemplateCell(
         archivedAt: null,
         label: column,
         modelId: target.modelId,
-        color: { archivedAt: null, name: row, modelId: target.modelId, variantId: target.variantId },
+        color: { archivedAt: null, name: { equals: row, mode: "insensitive" }, modelId: target.modelId, variantId: target.variantId },
       },
     });
     if (!height) return missing;
@@ -373,7 +376,7 @@ async function ensureZirconia(tx: Tx, colorName: string, heightLabel: string, ta
     const variant = await tx.zirconiaVariant.findFirst({ where: { id: target.variantId, modelId: model.id, archivedAt: null } });
     if (!variant) throw new AppError("NOT_FOUND", "תת-הדגם לא נמצא", 404);
   }
-  let color = await tx.zirconiaColor.findFirst({ where: { modelId: model.id, variantId: target.variantId, archivedAt: null, name: colorName } });
+  let color = await tx.zirconiaColor.findFirst({ where: { modelId: model.id, variantId: target.variantId, archivedAt: null, name: { equals: colorName, mode: "insensitive" } } });
   if (!color) {
     const last = await tx.zirconiaColor.aggregate({ where: { modelId: model.id, variantId: target.variantId }, _max: { sortOrder: true } });
     color = await tx.zirconiaColor.create({ data: { modelId: model.id, variantId: target.variantId, name: colorName, sortOrder: (last._max.sortOrder ?? -1) + 1 } });

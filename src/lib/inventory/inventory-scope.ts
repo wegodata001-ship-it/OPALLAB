@@ -23,7 +23,7 @@ export function inventoryScopeFromPath(pathname: string): InventoryScope {
 }
 
 const SCOPED_ENDPOINTS = new Set(
-  ["implants", "zirconia", "titanium", "bmma", "drills", "simple-stock", "doctor-parts", "counts", "reports", "fill-table"].map((name) => `/api/inventory/${name}`),
+  ["implants", "zirconia", "titanium", "bmma", "drills", "simple-stock", "doctor-parts", "counts", "reports", "fill-table", "catalog-add"].map((name) => `/api/inventory/${name}`),
 );
 
 /** Adds the owner to a category API URL; every other URL passes through unchanged. */
