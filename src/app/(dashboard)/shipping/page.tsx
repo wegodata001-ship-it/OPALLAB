@@ -12,7 +12,7 @@ import { StatusBadge } from "@/components/orders/status-badge";
 import { PricePendingBadge } from "@/components/orders/price-pending-badge";
 import { formatDateTime } from "@/lib/utils";
 import { filterByDateRange } from "@/lib/date-filter";
-import { openWhatsAppUrl, printHtml } from "@/lib/export";
+import { downloadFileFromApi, openWhatsAppUrl, printHtml } from "@/lib/export";
 import type { DateRange, OrderWithRelations, Shipment } from "@/lib/types";
 import {
   Package,
@@ -95,6 +95,8 @@ export default function ShippingPage() {
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [archiveBusy, setArchiveBusy] = useState<string | null>(null);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [confirmSuccess, setConfirmSuccess] = useState<string | null>(null);
@@ -348,6 +350,19 @@ export default function ShippingPage() {
     });
   };
 
+  const downloadDeliveryPdf = async (key: string, note: string, body: Record<string, unknown>) => {
+    if (pdfBusy) return;
+    setPdfBusy(key);
+    setPdfError(null);
+    try {
+      await downloadFileFromApi("/api/shipping/delivery-note-pdf", body, `${note}.pdf`);
+    } catch (error) {
+      setPdfError(error instanceof Error ? error.message : "הורדת ה-PDF נכשלה");
+    } finally {
+      setPdfBusy(null);
+    }
+  };
+
   const deliveryHtml = useCallback(
     (
       note: string,
@@ -593,6 +608,9 @@ export default function ShippingPage() {
         </div>
       )}
 
+      {pdfError && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{pdfError}</div>
+      )}
       {tab === "delivered" ? (
         <DeliveredShipments shipments={shipments} orders={orders} couriers={couriers} onChanged={() => void refreshQuiet()} />
       ) : tab === "ship" ? (
@@ -668,6 +686,27 @@ export default function ShippingPage() {
                         <Button
                           variant="outline"
                           size="sm"
+                          disabled={Boolean(pdfBusy)}
+                          onClick={() =>
+                            void downloadDeliveryPdf(`preview:${previewNote}`, previewNote, {
+                              orderId: selected.id,
+                              note: previewNote,
+                              courierId: courierId || null,
+                              signatureDataUrl: pendingSignature?.dataUrl ?? null,
+                              signerName: pendingSignature?.signerName || currentUser?.name || null,
+                            })
+                          }
+                        >
+                          {pdfBusy === `preview:${previewNote}` ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Download className="h-4 w-4" />
+                          )}
+                          PDF
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
                           onClick={() =>
                             printHtml(
                               `משלוח ${previewNote}`,
@@ -678,7 +717,7 @@ export default function ShippingPage() {
                           }
                         >
                           <Printer className="h-4 w-4" />
-                          PDF
+                          הדפסה
                         </Button>
                       </div>
                     </div>
@@ -913,6 +952,20 @@ export default function ShippingPage() {
                           }
                         >
                           <Printer className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          title={`הורדת ${s.deliveryNote}.pdf`}
+                          disabled={Boolean(pdfBusy)}
+                          onClick={() => void downloadDeliveryPdf(`shipment:${s.id}`, s.deliveryNote, { shipmentId: s.id })}
+                        >
+                          {pdfBusy === `shipment:${s.id}` ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Download className="h-4 w-4" />
+                          )}
+                          PDF
                         </Button>
                         <Button
                           variant="outline"

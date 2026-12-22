@@ -27,6 +27,44 @@ export function downloadTextAsFile(content: string, filename: string) {
   URL.revokeObjectURL(url);
 }
 
+function filenameFromDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (star) return decodeURIComponent(star[1]);
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain ? plain[1] : null;
+}
+
+/**
+ * POST to an API that answers with `Content-Disposition: attachment` and save the file on the device
+ * (desktop downloads folder / mobile download manager) without opening a tab.
+ */
+export async function downloadFileFromApi(url: string, body: unknown, fallbackName: string): Promise<void> {
+  const res = await fetch(url, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error(data?.error?.message || "הורדת הקובץ נכשלה");
+  }
+  const blob = await res.blob();
+  const filename = filenameFromDisposition(res.headers.get("content-disposition")) ?? fallbackName;
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  a.rel = "noopener";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  // Mobile Safari reads the blob asynchronously after click.
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+}
+
 /** Shared print/PDF HTML shell — Rubik + full RTL for Hebrew/Arabic/English. */
 export function printHtml(title: string, bodyHtml: string) {
   const win = window.open("", "_blank");
