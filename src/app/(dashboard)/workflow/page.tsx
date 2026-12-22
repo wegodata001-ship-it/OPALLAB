@@ -36,13 +36,25 @@ import {
 import { OrderHistoryButton } from "@/components/orders/order-history-modal";
 import { isSystemAdminUser } from "@/lib/user-roles";
 import { shippingLog } from "@/lib/shipping/action-log";
-import { isOrderStillInProduction, sortWorkflowOrders } from "@/lib/workflow/workflow-sort";
+import {
+  isProductionComplete,
+  matchesWorkflowProgress,
+  sortWorkflowOrders,
+  type WorkflowProgressFilter,
+} from "@/lib/workflow/workflow-sort";
+
+const PROGRESS_FILTERS: { value: WorkflowProgressFilter; label: string }[] = [
+  { value: "ALL", label: "הכל" },
+  { value: "IN_PROGRESS", label: "בתהליך" },
+  { value: "COMPLETED", label: "הושלמו" },
+];
 
 export default function WorkflowPage() {
   const { orders, currentUser, completeStage, undoStage, adminCompleteProduction, users, refreshQuiet } =
     useApp();
   const [dateRange, setDateRange] = useState<DateRange>({ from: null, to: null });
   const [search, setSearch] = useState("");
+  const [progressFilter, setProgressFilter] = useState<WorkflowProgressFilter>("IN_PROGRESS");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -81,16 +93,22 @@ export default function WorkflowPage() {
   const canForceComplete = canAdminForceCompleteProduction(currentUser);
   const visibleStages = PRODUCTION_STAGES;
 
-  const activeOrders = sortWorkflowOrders(
-    filterByDateRange(
-      orders.filter(
-        (o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status) && matchesOrderSearch(o, search),
-      ),
-      (o) => o.entryDate,
-      dateRange,
+  const searchedOrders = filterByDateRange(
+    orders.filter(
+      (o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status) && matchesOrderSearch(o, search),
     ),
+    (o) => o.entryDate,
+    dateRange,
   );
-  const firstFinishedIndex = activeOrders.findIndex((o) => !isOrderStillInProduction(o.status));
+  const completedCount = searchedOrders.filter((o) => isProductionComplete(o)).length;
+  const progressCounts: Record<WorkflowProgressFilter, number> = {
+    ALL: searchedOrders.length,
+    IN_PROGRESS: searchedOrders.length - completedCount,
+    COMPLETED: completedCount,
+  };
+  const activeOrders = sortWorkflowOrders(searchedOrders.filter((o) => matchesWorkflowProgress(o, progressFilter)));
+  const firstFinishedIndex =
+    progressFilter === "ALL" ? activeOrders.findIndex((o) => isProductionComplete(o)) : -1;
 
   const exportHtml = `<h2>מעקב ייצור</h2><table><tr><th>עבודה</th><th>מטופל</th><th>שלב</th></tr>
     ${activeOrders.map((o) => `<tr><td>${o.serialNumber}</td><td>${o.patient.name}</td><td>${ORDER_STATUS_LABELS[o.status]}</td></tr>`).join("")}
@@ -152,6 +170,24 @@ export default function WorkflowPage() {
         <DateRangeFilter value={dateRange} onChange={setDateRange} />
       </div>
 
+      <div className="mb-4 inline-flex rounded-xl border border-slate-200 bg-white p-1" role="tablist" aria-label="מצב ייצור">
+        {PROGRESS_FILTERS.map((f) => (
+          <button
+            key={f.value}
+            type="button"
+            role="tab"
+            aria-selected={progressFilter === f.value}
+            onClick={() => setProgressFilter(f.value)}
+            className={cn(
+              "rounded-lg px-4 py-2 text-sm font-medium transition-colors",
+              progressFilter === f.value ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100",
+            )}
+          >
+            {f.label} ({progressCounts[f.value]})
+          </button>
+        ))}
+      </div>
+
       {actionError && (
         <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {actionError}
@@ -169,7 +205,7 @@ export default function WorkflowPage() {
           {index === firstFinishedIndex && (
             <div className="flex items-center gap-3 pt-4 text-sm font-semibold text-slate-500">
               <span className="h-px flex-1 bg-slate-200" />
-              ייצור הסתיים — ממתינות לאריזה ושילוח
+              הושלמו — כל שלבי הייצור סומנו
               <span className="h-px flex-1 bg-slate-200" />
             </div>
           )}
@@ -367,7 +403,7 @@ export default function WorkflowPage() {
         {activeOrders.length === 0 && (
           <div className="py-16 text-center text-slate-400">
             <Check className="mx-auto mb-3 h-12 w-12 opacity-30" />
-            <p>אין עבודות פעילות כרגע</p>
+            <p>{progressFilter === "COMPLETED" ? "אין הזמנות שהייצור שלהן הסתיים" : "אין עבודות פעילות כרגע"}</p>
           </div>
         )}
       </div>
