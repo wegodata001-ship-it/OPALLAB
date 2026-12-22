@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { inventoryFetch } from "@/lib/inventory/inventory-scope";
-import { useInventoryScope } from "@/components/inventory/InventoryScope";
+import { useInventoryRefresh, useInventoryScope } from "@/components/inventory/InventoryScope";
 import { InventoryFillTableButton } from "@/components/inventory/InventoryFillTable";
 import type { InventoryModuleType } from "@/components/inventory/InventoryStockTools";
 
@@ -53,17 +53,22 @@ export function InventoryWorkspace({ type }: { type: InventoryModuleType }) {
   const [status, setStatus] = useState<"all" | "low" | "empty">("all");
   const [dialog, setDialog] = useState<"add" | "move" | "history" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
-  async function reload() {
+  const reload = useCallback(async () => {
     const [counts, manage] = await Promise.all([
       inventoryFetch(`/api/inventory/counts?type=${type}`, { credentials: "include" }).then((res) => res.json()),
       inventoryFetch(`/api/inventory/catalog-add?module=${type}`, { credentials: "include" }).then((res) => res.json()),
     ]);
     if (counts.success) setItems(counts.data.items ?? []);
     if (manage.success) setCanManage(Boolean(manage.data.canManage));
-  }
+    setLoaded(true);
+  }, [type]);
+
+  useInventoryRefresh(() => { void reload().catch((err: unknown) => setError(err instanceof Error ? err.message : "טעינת המלאי נכשלה")); });
 
   useEffect(() => {
+    setLoaded(false);
     void reload().catch((err: unknown) => setError(err instanceof Error ? err.message : "טעינת המלאי נכשלה"));
     if (scope.kind === "lab") setOwnerName("מעבדה");
     else {
@@ -93,7 +98,7 @@ export function InventoryWorkspace({ type }: { type: InventoryModuleType }) {
         <div>
           <p className="text-sm text-slate-500">בעל המלאי: {ownerName || "…"}</p>
           <h2 className="text-xl font-bold text-slate-900">{TITLES[type]}</h2>
-          <p className="text-sm text-slate-600">{items.length} מוצרים · כמות כוללת {total}</p>
+          <p className="text-sm text-slate-600">{loaded ? `${items.length} מוצרים · כמות כוללת ${total}` : "טוען נתונים..."}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {canManage && <Button onClick={() => setDialog("add")}>הוסף מוצר</Button>}
@@ -132,7 +137,8 @@ export function InventoryWorkspace({ type }: { type: InventoryModuleType }) {
                 <td className="px-2 py-2">{qty(item.minQuantity)}</td>
               </tr>
             ))}
-            {visible.length === 0 && <tr><td className="px-2 py-4 text-slate-500" colSpan={5}>אין מוצרים להצגה</td></tr>}
+            {loaded && visible.length === 0 && <tr><td className="px-2 py-4 text-slate-500" colSpan={5}>אין מוצרים להצגה</td></tr>}
+            {!loaded && <tr><td className="px-2 py-4 text-slate-500" colSpan={5}>טוען נתונים...</td></tr>}
           </tbody>
         </table>
       </div>

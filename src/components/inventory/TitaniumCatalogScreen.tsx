@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Header } from "@/components/layout/sidebar";
 import { InventoryModule, StockButtons, queueInventoryScan } from "@/components/inventory/InventoryStockTools";
+import { useInventoryRefresh } from "@/components/inventory/InventoryScope";
 import { BarcodeScanBox, InventoryMediaProvider, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { barcodeMarkup } from "@/lib/inventory/barcode-svg";
 import { Button } from "@/components/ui/button";
@@ -450,6 +451,10 @@ function TitaniumCatalogBody() {
       cancelled = true;
     };
   }, [apply]);
+
+  useInventoryRefresh(() => {
+    void requestCatalog({ method: "GET" }).then(apply).catch((err: unknown) => setError(err instanceof Error ? err.message : "שגיאה בטעינה"));
+  });
 
   const visibleModels = active(models);
   const archivedModels = models.filter((model) => model.archivedAt);

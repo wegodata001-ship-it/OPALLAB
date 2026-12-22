@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Archive, ChevronDown, ChevronUp, Loader2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Header } from "@/components/layout/sidebar";
 import { InventoryModule, StockButtons, useScopedHref } from "@/components/inventory/InventoryStockTools";
+import { useInventoryRefresh } from "@/components/inventory/InventoryScope";
 import { MediaFace } from "@/components/inventory/InventoryMedia";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -193,6 +194,10 @@ export function BmmaCatalogScreen() {
       cancelled = true;
     };
   }, [apply]);
+
+  useInventoryRefresh(() => {
+    void requestCatalog({ method: "GET" }).then(apply).catch((err: unknown) => setError(err instanceof Error ? err.message : "שגיאה בטעינה"));
+  });
 
   const activeModels = useMemo(() => active(models), [models]);
   const scopeColors = useMemo(() => {

@@ -10,7 +10,7 @@ import { downloadInventoryReport } from "@/components/inventory/InventoryReports
 import { BarcodeScanBox, hasInventoryMedia, InventoryMediaProvider, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { MEDIA_LEAF } from "@/lib/inventory/inventory-media-shared";
 import { inventoryFetch } from "@/lib/inventory/inventory-scope";
-import { InventoryOwnerBar, useInventoryScope } from "@/components/inventory/InventoryScope";
+import { InventoryOwnerBar, useInventoryRefresh, useInventoryScope } from "@/components/inventory/InventoryScope";
 import { InventoryWorkspace } from "@/components/inventory/InventoryWorkspace";
 
 export { useInventoryScope, useScopedHref } from "@/components/inventory/InventoryScope";
@@ -285,6 +285,8 @@ export function InventoryStockPanel({ type, title, mode, onMode }: { type: Inven
     })();
     return () => { cancelled = true; };
   }, [type, mode]);
+
+  useInventoryRefresh(() => { void load().catch((err: unknown) => setError(err instanceof Error ? err.message : "שגיאה בטעינה")); });
 
   function openCount(next: CountDetail) {
     setCount(next);

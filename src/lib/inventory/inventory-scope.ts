@@ -53,3 +53,11 @@ export function currentInventoryScope(): InventoryScope {
 export function inventoryFetch(input: string, init?: RequestInit): Promise<Response> {
   return fetch(scopedInventoryUrl(input, currentInventoryScope()), init);
 }
+
+export const INVENTORY_CHANGED_EVENT = "opal-inventory-changed";
+
+/** Tells every inventory screen on the page to reload the balances that were just saved. */
+export function notifyInventoryChanged() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(INVENTORY_CHANGED_EVENT));
+}
