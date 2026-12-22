@@ -11,6 +11,7 @@ import { BarcodeScanBox, hasInventoryMedia, InventoryMediaProvider, MediaFace, u
 import { MEDIA_LEAF } from "@/lib/inventory/inventory-media-shared";
 import { inventoryFetch } from "@/lib/inventory/inventory-scope";
 import { InventoryOwnerBar, useInventoryScope } from "@/components/inventory/InventoryScope";
+import { InventoryFillTableButton } from "@/components/inventory/InventoryFillTable";
 
 export { useInventoryScope, useScopedHref } from "@/components/inventory/InventoryScope";
 
@@ -219,7 +220,8 @@ export function InventoryModule({ type, title, children }: { type: InventoryModu
   const mode = scope.kind !== "lab" && (stored === "count" || stored === "history") ? "table" : stored;
   const covered = hasInventoryMedia(type);
   const view = mode === "cards" ? children : <InventoryStockPanel type={type} title={title} mode={mode} onMode={setMode} />;
-  const body = scope.kind === "lab" ? view : <><InventoryOwnerBar scope={scope} />{view}</>;
+  const fill = <div className="mb-3 flex justify-end"><InventoryFillTableButton type={type} /></div>;
+  const body = scope.kind === "lab" ? <>{fill}{view}</> : <><InventoryOwnerBar scope={scope} />{fill}{view}</>;
   if (covered) return body;
   return <InventoryMediaProvider module={type}>{body}</InventoryMediaProvider>;
 }
