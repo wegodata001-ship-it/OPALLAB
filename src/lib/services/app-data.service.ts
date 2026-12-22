@@ -128,8 +128,8 @@ export interface OrderSearchResult {
   doctorName: string | null;
 }
 import {
-  assertOrderPriceReadyForBilling,
   auditOrderWorkChargeCreated,
+  chargeOrderAfterLatePricing,
   auditOrderWorkChargePriceAdjust,
   ensureOrderWorkCharge,
   findOrderWorkCharge,
@@ -1595,6 +1595,14 @@ export class AppDataService {
     const now = new Date();
     const canSetPrice = canActorSetOrderPrice(await this.getUserById(userId));
     let input = rawInput;
+    type LateCharge = {
+      chargeId: string | null;
+      created: boolean;
+      amount: number | null;
+      serialNumber: string;
+      doctorId: string | null;
+    };
+    let lateCharge = null as LateCharge | null;
     let priceAdjust: {
       adjusted: boolean;
       previousAmount: number | null;
@@ -1775,8 +1783,35 @@ export class AppDataService {
             reason: "עדכון מחיר מההזמנה",
           };
         }
+        const charged = await chargeOrderAfterLatePricing(tx, {
+          orderId: order.id,
+          serialNumber: order.serialNumber,
+          status: order.status,
+          doctorId: doctorId ?? order.doctorId,
+          previousTotalPrice: order.totalPrice,
+          previousOtherWorkKind: order.otherWorkKind,
+          newTotalPrice: input.totalPrice,
+          patientName: patientName ?? null,
+          ledgerChargeId: order.ledgerChargeId,
+          actorId: userId,
+        });
+        if (charged) {
+          lateCharge = { ...charged, serialNumber: order.serialNumber, doctorId: doctorId ?? order.doctorId };
+        }
       }
     });
+
+    if (lateCharge?.created && lateCharge.chargeId && lateCharge.amount != null) {
+      await auditOrderWorkChargeCreated({
+        actorId: userId,
+        orderId: input.orderId,
+        serialNumber: lateCharge.serialNumber,
+        doctorId: lateCharge.doctorId,
+        finalPrice: lateCharge.amount,
+        chargeId: lateCharge.chargeId,
+        completedAt: now,
+      });
+    }
 
     if (
       priceAdjust?.adjusted &&
@@ -1857,13 +1892,6 @@ export class AppDataService {
       }
 
       if (shouldBillOrderOnStatusTransition(existing.status, input.status)) {
-        assertOrderPriceReadyForBilling({
-          totalPrice: existing.totalPrice,
-          otherWorkKind:
-            "otherWorkKind" in existing
-              ? ((existing as { otherWorkKind?: string | null }).otherWorkKind ?? null)
-              : null,
-        });
         billedResult = await ensureOrderWorkCharge(tx, {
           orderId: existing.id,
           serialNumber: existing.serialNumber,
@@ -1943,13 +1971,6 @@ export class AppDataService {
       }
 
       if (nextStatus && shouldBillOrderOnStatusTransition(order.status, nextStatus)) {
-        assertOrderPriceReadyForBilling({
-          totalPrice: order.totalPrice,
-          otherWorkKind:
-            "otherWorkKind" in order
-              ? ((order as { otherWorkKind?: string | null }).otherWorkKind ?? null)
-              : null,
-        });
         const patient = await tx.patient.findUnique({
           where: { id: order.patientId },
           select: { name: true },
@@ -2059,13 +2080,6 @@ export class AppDataService {
       });
 
       if (shouldBillOrderOnStatusTransition(freshPrevious, newStatus)) {
-        assertOrderPriceReadyForBilling({
-          totalPrice: fresh.totalPrice,
-          otherWorkKind:
-            "otherWorkKind" in fresh
-              ? ((fresh as { otherWorkKind?: string | null }).otherWorkKind ?? null)
-              : null,
-        });
         const patient = await tx.patient.findUnique({
           where: { id: fresh.patientId },
           select: { name: true },
@@ -2404,10 +2418,6 @@ export class AppDataService {
         });
 
         if (shouldBillOrderOnStatusTransition(order.status, "SHIPPED")) {
-          assertOrderPriceReadyForBilling({
-            totalPrice: order.totalPrice,
-            otherWorkKind: order.otherWorkKind,
-          });
           billedResult = await ensureOrderWorkCharge(tx, {
             orderId: order.id,
             serialNumber: order.serialNumber,
@@ -3276,7 +3286,8 @@ export class AppDataService {
 
   /**
    * ADMIN/OWNER: edit work price from the doctor ledger.
-   * - No CHARGE yet → update Order snapshot only (balance unchanged).
+   * - No CHARGE yet → update Order snapshot only (balance unchanged), except a pending-pricing
+   *   order that already finished production → its work CHARGE is created now.
    * - CHARGE exists → Order + signed ADJUSTMENT + balance delta + audit (reason required).
    */
   async adminAdjustWorkChargePrice(
@@ -3346,10 +3357,22 @@ export class AppDataService {
       });
 
       if (!charge) {
+        const late = await chargeOrderAfterLatePricing(tx, {
+          orderId: order.id,
+          serialNumber: order.serialNumber,
+          status: order.status,
+          doctorId: order.doctorId,
+          previousTotalPrice: previousPrice,
+          previousOtherWorkKind: order.otherWorkKind,
+          newTotalPrice: input.newPrice,
+          patientName: order.patient?.name ?? null,
+          ledgerChargeId: order.ledgerChargeId,
+          actorId: actor.id,
+        });
         result = {
           charged: false,
           adjustmentId: null,
-          chargeId: null,
+          chargeId: late?.created ? late.chargeId : null,
           previousNet: previousPrice,
         };
         return;
@@ -3383,6 +3406,16 @@ export class AppDataService {
         newAmount: input.newPrice,
         reason,
         adjustmentId: result.adjustmentId,
+      });
+    } else if (!result.charged && result.chargeId) {
+      await auditOrderWorkChargeCreated({
+        actorId: actor.id,
+        orderId: order.id,
+        serialNumber: order.serialNumber,
+        doctorId: order.doctorId,
+        finalPrice: input.newPrice,
+        chargeId: result.chargeId,
+        completedAt: new Date(),
       });
     } else if (!result.charged) {
       await writeAuditLog({

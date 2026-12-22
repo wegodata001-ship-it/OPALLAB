@@ -47,6 +47,7 @@ import { formatPatientDisplay } from "@/lib/orders/patient-id";
 import { DateRangeFilter } from "@/components/shared/date-range-filter";
 import { DoctorFormModal } from "@/components/settings/doctor-form-modal";
 import { OrderPricePanel } from "@/components/orders/order-price-panel";
+import { PricePendingBadge } from "@/components/orders/price-pending-badge";
 import { useOrderPricingForm } from "@/hooks/use-order-pricing-form";
 import {
   OTHER_WORK_TYPE_CODE,
@@ -603,6 +604,7 @@ function OrdersContent() {
                           ) : (
                             <StatusBadge status={order.status} />
                           )}
+                          <PricePendingBadge order={order} />
                         </div>
                         <p className="text-sm text-slate-600 mt-0.5">{order.doctor?.name ?? "—"} · {formatPatientDisplay(order.patient)}</p>
                         <p className="text-xs text-slate-400">

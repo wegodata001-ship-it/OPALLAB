@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { useApp } from "@/providers/AppProvider";
 import { prefetchOrderModels } from "@/lib/orders/load-model-fast";
 import { StatusBadge } from "@/components/orders/status-badge";
+import { PricePendingBadge } from "@/components/orders/price-pending-badge";
+import { PRICE_PENDING_LABEL, isOrderPricePending } from "@/lib/orders/price-pending";
 import { WorkflowTracker } from "@/components/orders/workflow-tracker";
 import { DentalChart } from "@/components/DentalChart";
 import { OrderEditForm } from "@/components/orders/order-edit-form";
@@ -115,7 +117,10 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
 
       {editing && <OrderEditForm order={order} onDone={() => setEditing(false)} />}
 
-      <StatusBadge status={order.status} className="text-sm px-3 py-1 mb-4" />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <StatusBadge status={order.status} className="text-sm px-3 py-1" />
+        <PricePendingBadge order={order} className="text-sm px-3 py-1" />
+      </div>
 
       <Card className="mb-6">
         <CardContent className="p-4"><WorkflowTracker currentStatus={order.status} /></CardContent>
@@ -164,7 +169,7 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
                 "—"
               ) : (
                 <span className="inline-flex flex-wrap items-center gap-2 font-normal">
-                  <span className="text-amber-700">לא הוגדר מחיר</span>
+                  <span className="text-amber-700">{PRICE_PENDING_LABEL}</span>
                   {canEditPrice && !editing && (
                     <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
                       הזן מחיר
@@ -182,6 +187,10 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
                 </span>
               ) : order.totalPrice != null && order.totalPrice > 0 ? (
                 <span className="text-amber-700">טרם חויב בכרטסת</span>
+              ) : isOrderPricePending(order) ? (
+                <span className="text-amber-700">
+                  לא חויב — {PRICE_PENDING_LABEL}. החיוב ייווצר אחרי הזנת מחיר וסיום הייצור.
+                </span>
               ) : (
                 <span className="text-slate-500">ללא חיוב</span>
               )}

@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { AppError } from "@/lib/errors/app-error";
+import { isOrderPricePending } from "@/lib/orders/price-pending";
 
 type Tx = Prisma.TransactionClient;
 
@@ -9,9 +9,6 @@ export const ORDER_LEDGER_BILLABLE_STATUSES = new Set([
   "SHIPPED",
   "DELIVERED",
 ]);
-
-export const MISSING_ORDER_PRICE_MESSAGE =
-  "לא ניתן לסיים את העבודה — לא הוגדר מחיר להזמנה. יש להזין מחיר סופי בעריכת ההזמנה (פרטי הזמנה ← עריכה ← תמחור).";
 
 export function shouldBillOrderOnStatusTransition(
   previousStatus: string,
@@ -39,22 +36,13 @@ export function priceAdjustmentDescription(input: {
 }
 
 /**
- * NULL ≠ ZERO.
- * - null/undefined → block production-complete (price missing)
- * - 0 + REWORK_FREE → allowed, no CHARGE
- * - 0 without free-rework → allowed (explicit zero), no CHARGE
- * - > 0 → allowed, CHARGE created by ensureOrderWorkCharge
+ * Production completion never depends on price (NULL ≠ ZERO):
+ * - null → completes, "pending pricing", no CHARGE (billed later by chargeOrderAfterLatePricing)
+ * - 0 (explicit or REWORK_FREE) → completes, no CHARGE
+ * - > 0 → completes, CHARGE created by ensureOrderWorkCharge
  */
-export function assertOrderPriceReadyForBilling(order: {
-  totalPrice: number | null | undefined;
-  otherWorkKind?: string | null;
-}): void {
-  if (order.otherWorkKind === "REWORK_FREE") {
-    return;
-  }
-  if (order.totalPrice == null || !Number.isFinite(order.totalPrice)) {
-    throw new AppError("VALIDATION_ERROR", MISSING_ORDER_PRICE_MESSAGE, 400);
-  }
+export function shouldCreateWorkCharge(totalPrice: number | null | undefined): totalPrice is number {
+  return totalPrice != null && Number.isFinite(totalPrice) && totalPrice > 0;
 }
 
 export async function findOrderWorkCharge(
@@ -121,7 +109,7 @@ export async function ensureOrderWorkCharge(
   }
 
   const amount = input.totalPrice;
-  if (amount == null || !(amount > 0)) {
+  if (!shouldCreateWorkCharge(amount)) {
     return { chargeId: null, created: false, amount: null };
   }
   if (!input.doctorId) {
@@ -169,6 +157,47 @@ export async function ensureOrderWorkCharge(
     }
     throw error;
   }
+}
+
+/**
+ * Production finished while the price was pending (no CHARGE). When a price editor later sets a
+ * price > 0, bill once now — the same CHARGE completion would have created. Orders that already had
+ * a price are left to reconcileOrderWorkChargePrice (priced legacy orders are never charged retroactively).
+ */
+export async function chargeOrderAfterLatePricing(
+  tx: Tx,
+  input: {
+    orderId: string;
+    serialNumber: string;
+    status: string;
+    doctorId: string | null | undefined;
+    previousTotalPrice: number | null | undefined;
+    previousOtherWorkKind?: string | null;
+    newTotalPrice: number | null | undefined;
+    patientName?: string | null;
+    ledgerChargeId?: string | null;
+    actorId: string;
+  },
+): Promise<{ chargeId: string | null; created: boolean; amount: number | null } | null> {
+  if (!ORDER_LEDGER_BILLABLE_STATUSES.has(input.status)) return null;
+  if (
+    !isOrderPricePending({
+      totalPrice: input.previousTotalPrice,
+      otherWorkKind: input.previousOtherWorkKind,
+    })
+  ) {
+    return null;
+  }
+  if (!shouldCreateWorkCharge(input.newTotalPrice)) return null;
+  return ensureOrderWorkCharge(tx, {
+    orderId: input.orderId,
+    serialNumber: input.serialNumber,
+    doctorId: input.doctorId,
+    totalPrice: input.newTotalPrice,
+    patientName: input.patientName,
+    ledgerChargeId: input.ledgerChargeId,
+    actorId: input.actorId,
+  });
 }
 
 /**
