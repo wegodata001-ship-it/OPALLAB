@@ -6,6 +6,7 @@ import { isSystemAdminUser } from "@/lib/user-roles";
 import { isDoctorPortalUser } from "@/lib/permissions";
 import { resolveInventoryOwner } from "@/lib/inventory/owner-stock";
 import { loadFillGrid, previewFillTable, saveFillTable } from "@/lib/inventory/fill-table";
+import { applyFillStructure, canManageFillStructure, previewFillStructure, type StructureAction } from "@/lib/inventory/fill-table-structure";
 import { tablesForModule, GENERIC_TABLE_ID } from "@/lib/inventory/fill-table-templates";
 
 const MODULES = new Set<InventoryModuleType>(["ZIRCONIA", "TITANIUM", "BMMA", "DRILLS", "IMPLANTS", "CLINIC_MATERIALS", "OTHER_MATERIALS", "DOCTOR_PARTS"]);
@@ -33,6 +34,7 @@ export async function GET(request: Request) {
     const grid = await loadFillGrid({ module, tableId, targetId: url.searchParams.get("target"), owner });
     return jsonOk({
       canSave: canSave(user, owner),
+      canManageStructure: canManageFillStructure(user, owner),
       tables: tables.length > 0 ? tables.map((table) => ({ id: table.id, title: table.title })) : [{ id: GENERIC_TABLE_ID, title: "טבלת הזנה כללית" }],
       grid,
     });
@@ -52,6 +54,10 @@ export async function POST(request: Request) {
       targetId?: string | null;
       action?: string;
       entries?: Array<{ key: string; raw: string; itemId?: string | null; expected?: number | null }>;
+      structureAction?: StructureAction;
+      name?: string;
+      from?: string | null;
+      confirm?: boolean;
     }>(request);
     const module = parseModule(body.module ?? null);
     const tableId = body.tableId?.trim() || GENERIC_TABLE_ID;
@@ -59,6 +65,27 @@ export async function POST(request: Request) {
     if (body.action === "preview") {
       const preview = await previewFillTable({ user, module, tableId, targetId: body.targetId ?? null, owner, entries });
       return jsonOk({ changes: preview.changes });
+    }
+    if (body.action === "structure-preview" || body.action === "structure-apply") {
+      const structureAction = body.structureAction;
+      if (!structureAction || !["add-row", "add-column", "rename-row", "rename-column"].includes(structureAction)) {
+        throw new AppError("VALIDATION_ERROR", "פעולת מבנה לא תקינה", 400);
+      }
+      const payload = {
+        user,
+        owner,
+        module,
+        tableId,
+        targetId: body.targetId ?? null,
+        action: structureAction,
+        name: body.name ?? "",
+        from: body.from ?? null,
+        confirm: Boolean(body.confirm),
+      };
+      if (body.action === "structure-preview") return jsonOk(await previewFillStructure(payload));
+      const applied = await applyFillStructure(payload);
+      const grid = await loadFillGrid({ module, tableId, targetId: body.targetId ?? null, owner });
+      return jsonOk({ ...applied, grid });
     }
     if (body.action === "save") {
       const saved = await saveFillTable({

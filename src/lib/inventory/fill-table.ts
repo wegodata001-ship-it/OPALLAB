@@ -14,6 +14,7 @@ import {
   tablesForModule,
   type FillTableTemplate,
 } from "@/lib/inventory/fill-table-templates";
+import { resolveFillAxes } from "@/lib/inventory/fill-table-structure";
 
 const NULLABLE = new Set<InventoryModuleType>(["ZIRCONIA", "TITANIUM", "DRILLS"]);
 const REASON = "מילוי מלאי בטבלה";
@@ -224,15 +225,16 @@ export async function loadFillGrid(input: {
   }
 
   const cells: FillCell[] = [];
-  const columns = table.kind === "list" ? ["כמות"] : table.columns;
   const ready = !(table.pick && !targetId);
+  const axes = ready ? await resolveFillAxes(table, targetId) : { rows: table.rows, columns: table.kind === "list" ? ["כמות"] : table.columns, kind: table.kind };
+  const columns = axes.columns;
   const [index, stock] = ready
     ? await Promise.all([
       loadTemplateIndex(table, targetId),
       input.owner ? loadOwnerQuantities(input.owner.doctorId, input.module) : Promise.resolve(null),
     ])
     : [new Map<string, CatalogLeaf>(), null];
-  for (const row of table.rows) {
+  for (const row of axes.rows) {
     for (const column of columns) {
       const leaf = ready ? index.get(leafKey(row, table.kind === "list" ? row : column)) : undefined;
       const current = !leaf ? null : stock ? (stock.get(leaf.itemId)?.quantity ?? emptyOf(input.module)) : leaf.lab;
@@ -245,7 +247,7 @@ export async function loadFillGrid(input: {
     kind: table.kind,
     corner: table.corner,
     columns,
-    rows: table.rows,
+    rows: axes.rows,
     targetId,
     targets,
     cells,

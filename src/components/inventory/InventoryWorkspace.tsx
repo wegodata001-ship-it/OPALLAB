@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { inventoryFetch } from "@/lib/inventory/inventory-scope";
@@ -33,10 +33,6 @@ const TITLES: Record<InventoryModuleType, string> = {
   DOCTOR_PARTS: "חלקים רופאים",
 };
 
-function qty(value: number | null | undefined) {
-  return value === null || value === undefined ? "—" : String(value);
-}
-
 function productTitle(item: Item) {
   const parts = [item.modelName, item.kindName, item.colorName, item.sizeName || item.name]
     .map((part) => part.trim())
@@ -49,8 +45,6 @@ export function InventoryWorkspace({ type }: { type: InventoryModuleType }) {
   const [ownerName, setOwnerName] = useState(scope.kind === "lab" ? "מעבדה" : "");
   const [canManage, setCanManage] = useState(false);
   const [items, setItems] = useState<Item[]>([]);
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<"all" | "low" | "empty">("all");
   const [dialog, setDialog] = useState<"add" | "move" | "history" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -81,16 +75,6 @@ export function InventoryWorkspace({ type }: { type: InventoryModuleType }) {
   }, [type, scope.kind, scope.kind === "doctor" ? scope.doctorId : ""]);
 
   const total = items.reduce((sum, item) => sum + (item.quantity ?? 0), 0);
-  const visible = useMemo(() => {
-    const term = query.trim().toLocaleLowerCase("he");
-    return items.filter((item) => {
-      const hay = `${productTitle(item)} ${item.name} ${item.modelName} ${item.kindName} ${item.colorName} ${item.sizeName} ${item.barcode}`.toLocaleLowerCase("he");
-      if (term && !hay.includes(term)) return false;
-      if (status === "empty") return (item.quantity ?? 0) === 0;
-      if (status === "low") return item.quantity !== null && item.minQuantity !== null && item.quantity <= item.minQuantity;
-      return true;
-    });
-  }, [items, query, status]);
 
   return (
     <section className="mb-4 space-y-3 rounded-2xl border border-slate-200 bg-white p-4" dir="rtl">
@@ -108,40 +92,6 @@ export function InventoryWorkspace({ type }: { type: InventoryModuleType }) {
         </div>
       </div>
       {error && <p className="text-sm text-red-700">{error}</p>}
-      <div className="flex flex-wrap gap-2">
-        <input className="h-10 min-w-48 flex-1 rounded-lg border border-slate-200 px-3 text-sm" placeholder="חיפוש לפי שם, קוד או מאפיין" value={query} onChange={(event) => setQuery(event.target.value)} />
-        <select className="h-10 rounded-lg border border-slate-200 px-2 text-sm" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
-          <option value="all">כל המוצרים</option>
-          <option value="low">כמות נמוכה</option>
-          <option value="empty">אזל או אפס</option>
-        </select>
-      </div>
-      <div className="max-h-72 overflow-auto rounded-xl border border-slate-100">
-        <table className="min-w-full text-sm">
-          <thead className="sticky top-0 bg-slate-50 text-right">
-            <tr>
-              <th className="px-2 py-2">שם</th>
-              <th className="px-2 py-2">קוד</th>
-              <th className="px-2 py-2">מאפיינים</th>
-              <th className="px-2 py-2">כמות</th>
-              <th className="px-2 py-2">מינימום</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map((item) => (
-              <tr key={item.id} className="border-t border-slate-100">
-                <td className="px-2 py-2 font-medium">{productTitle(item)}</td>
-                <td className="px-2 py-2">{item.barcode || "—"}</td>
-                <td className="px-2 py-2 text-slate-600">{[item.modelName, item.kindName, item.colorName, item.sizeName].filter(Boolean).join(" · ") || "—"}</td>
-                <td className="px-2 py-2">{qty(item.quantity)}</td>
-                <td className="px-2 py-2">{qty(item.minQuantity)}</td>
-              </tr>
-            ))}
-            {loaded && visible.length === 0 && <tr><td className="px-2 py-4 text-slate-500" colSpan={5}>אין מוצרים להצגה</td></tr>}
-            {!loaded && <tr><td className="px-2 py-4 text-slate-500" colSpan={5}>טוען נתונים...</td></tr>}
-          </tbody>
-        </table>
-      </div>
       {dialog === "add" && <AddDialog type={type} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); void reload(); }} />}
       {dialog === "move" && <MoveDialog type={type} items={items} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); void reload(); }} />}
       {dialog === "history" && <HistoryDialog type={type} onClose={() => setDialog(null)} />}
