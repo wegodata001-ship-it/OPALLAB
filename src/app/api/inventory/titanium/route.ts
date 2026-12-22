@@ -8,6 +8,15 @@ import {
 import { canDeleteOrders } from "@/lib/user-roles";
 import { setInventoryBarcode, uploadInventoryImage } from "@/lib/inventory/inventory-media";
 import {
+  adjustOwnerStock,
+  assertOwnerCanAdjust,
+  loadOwnerQuantities,
+  ownerPayload,
+  rejectOwnerCatalogEdit,
+  resolveInventoryOwner,
+  type InventoryOwner,
+} from "@/lib/inventory/owner-stock";
+import {
   adjustTitaniumQuantity,
   createTitaniumNode,
   deleteTitaniumNode,
@@ -31,9 +40,15 @@ async function payload(canEdit: boolean, notice?: string) {
   return { canEdit, notice: notice ?? null, ...catalog };
 }
 
-export async function GET() {
+async function ownerCatalog(owner: InventoryOwner) {
+  return { ...ownerPayload(owner), notice: null, ...(await getTitaniumCatalog(await loadOwnerQuantities(owner.doctorId, "TITANIUM"))) };
+}
+
+export async function GET(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await resolveInventoryOwner(user, request);
+    if (owner) return jsonOk(await ownerCatalog(owner));
     await assertModuleAccess(user, "inventory", "TITANIUM_CATALOG_VIEW");
     return jsonOk(await payload(canDeleteOrders(user)));
   } catch (error) {
@@ -44,6 +59,22 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await resolveInventoryOwner(user, request);
+    if (owner) {
+      assertOwnerCanAdjust(owner);
+      if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) rejectOwnerCatalogEdit();
+      const body = await parseJsonBody<{ kind?: string; id?: string; delta?: number; quantity?: number; count?: boolean; reason?: string }>(request);
+      if (body.kind !== "stock" || !body.id) rejectOwnerCatalogEdit();
+      await adjustOwnerStock({
+        owner,
+        module: "TITANIUM",
+        itemId: body.id,
+        ...(body.delta !== undefined ? { delta: body.delta } : { quantity: body.quantity }),
+        reason: body.reason ?? (body.count ? "ספירת מלאי" : undefined),
+        userId: user.id,
+      });
+      return jsonOk(await ownerCatalog(owner));
+    }
     await assertModuleAccess(user, "inventory", "TITANIUM_CATALOG");
     await assertCanManageTitaniumCatalog(user);
     const contentType = request.headers.get("content-type") ?? "";
@@ -124,6 +155,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const user = await requireSessionUser();
+    if (await resolveInventoryOwner(user, request)) rejectOwnerCatalogEdit();
     await assertModuleAccess(user, "inventory", "TITANIUM_CATALOG");
     await assertCanManageTitaniumCatalog(user);
     const body = await parseJsonBody<{
@@ -178,6 +210,7 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const user = await requireSessionUser();
+    if (await resolveInventoryOwner(user, request)) rejectOwnerCatalogEdit();
     await assertModuleAccess(user, "inventory", "TITANIUM_CATALOG");
     await assertCanManageTitaniumCatalog(user);
     const url = new URL(request.url);

@@ -12,7 +12,7 @@ import {
   uploadInventoryImage,
 } from "@/lib/inventory/inventory-media";
 import { isMediaModule } from "@/lib/inventory/inventory-media-shared";
-import { canAccessModule } from "@/lib/permissions";
+import { canAccessModule, isDoctorPortalUser } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 import { assertModuleAccess, requireSessionUser } from "@/lib/rbac";
 
@@ -30,7 +30,8 @@ function assertEditor(user: Awaited<ReturnType<typeof viewer>>, module: string) 
 
 export async function GET(request: Request) {
   try {
-    await viewer();
+    const user = await requireSessionUser();
+    if (!isDoctorPortalUser(user)) await assertModuleAccess(user, "inventory", "INVENTORY_MEDIA_VIEW");
     const url = new URL(request.url);
     const code = url.searchParams.get("code")?.trim();
     if (code) return jsonOk({ match: await lookupInventoryBarcode(code) });

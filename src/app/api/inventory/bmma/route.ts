@@ -18,15 +18,35 @@ import {
   updateBmmaHeight,
 } from "@/lib/inventory/bmma-catalog";
 import type { BmmaStockAction } from "@prisma/client";
+import {
+  adjustOwnerStock,
+  assertOwnerCanAdjust,
+  listOwnerMovements,
+  loadOwnerQuantities,
+  ownerPayload,
+  rejectOwnerCatalogEdit,
+  resolveInventoryOwner,
+  type InventoryOwner,
+} from "@/lib/inventory/owner-stock";
 
 function parseAction(value: string | undefined): BmmaStockAction {
   if (value === "IN" || value === "OUT" || value === "SET") return value;
   throw new AppError("VALIDATION_ERROR", "פעולת מלאי לא תקינה", 400);
 }
 
+async function ownerCatalog(owner: InventoryOwner) {
+  return { ...(await getBmmaCatalog(await loadOwnerQuantities(owner.doctorId, "BMMA"))), ...ownerPayload(owner) };
+}
+
 export async function GET(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await resolveInventoryOwner(user, request);
+    if (owner) {
+      const heightId = new URL(request.url).searchParams.get("heightId");
+      if (heightId) return jsonOk({ movements: await listOwnerMovements(owner.doctorId, "BMMA", heightId) });
+      return jsonOk(await ownerCatalog(owner));
+    }
     await assertModuleAccess(user, "inventory", "BMMA_VIEW");
     const heightId = new URL(request.url).searchParams.get("heightId");
     if (heightId) return jsonOk({ movements: await listBmmaMovements(heightId) });
@@ -40,6 +60,23 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await resolveInventoryOwner(user, request);
+    if (owner) {
+      assertOwnerCanAdjust(owner);
+      const body = await parseJsonBody<{ kind?: string; heightId?: string; action?: string; quantity?: number; reason?: string }>(request);
+      if (body.kind !== "stock" || !body.heightId) rejectOwnerCatalogEdit();
+      const action = parseAction(body.action);
+      const amount = body.quantity ?? Number.NaN;
+      await adjustOwnerStock({
+        owner,
+        module: "BMMA",
+        itemId: body.heightId,
+        ...(action === "SET" ? { quantity: amount } : { delta: action === "IN" ? amount : -amount }),
+        reason: body.reason,
+        userId: user.id,
+      });
+      return jsonOk(await ownerCatalog(owner));
+    }
     await assertModuleAccess(user, "inventory", "BMMA_EDIT");
     await assertCanManageInventory(user);
     const body = await parseJsonBody<{
@@ -86,6 +123,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const user = await requireSessionUser();
+    if (await resolveInventoryOwner(user, request)) rejectOwnerCatalogEdit();
     await assertModuleAccess(user, "inventory", "BMMA_EDIT");
     await assertCanManageInventory(user);
     const body = await parseJsonBody<{
@@ -142,6 +180,7 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const user = await requireSessionUser();
+    if (await resolveInventoryOwner(user, request)) rejectOwnerCatalogEdit();
     await assertModuleAccess(user, "inventory", "BMMA_EDIT");
     await assertCanManageInventory(user);
     const url = new URL(request.url);

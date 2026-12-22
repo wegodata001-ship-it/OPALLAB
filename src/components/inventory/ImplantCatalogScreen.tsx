@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import Link from "next/link";
 import { ChevronDown, ChevronUp, Loader2, Minus, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { Header } from "@/components/layout/sidebar";
-import { InventoryModule, StockButtons } from "@/components/inventory/InventoryStockTools";
+import { InventoryModule, StockButtons, useScopedHref } from "@/components/inventory/InventoryStockTools";
 import { BarcodeScanBox, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { barcodeMarkup } from "@/lib/inventory/barcode-svg";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { expandImplantMatches, filterImplantTree, implantStockState, toggleImplantId, type ImplantStockFilter } from "@/lib/inventory/implant-tree";
 import { cn } from "@/lib/utils";
+import { inventoryFetch } from "@/lib/inventory/inventory-scope";
 
 type HeightNode = {
   id: string;
@@ -27,7 +28,7 @@ type TypeNode = { id: string; name: string; sortOrder: number; archivedAt: strin
 type ModelNode = { id: string; name: string; sortOrder: number; archivedAt: string | null; types: TypeNode[] };
 type BrandNode = { id: string; name: string; sortOrder: number; archivedAt: string | null; models: ModelNode[] };
 type Summary = { totalQuantity: number; modelCount: number; typeCount: number; lowStockCount: number; outOfStockCount: number };
-type CatalogResponse = { canEdit: boolean; canCount: boolean; notice: string | null; summary: Summary; brands: BrandNode[] };
+type CatalogResponse = { canEdit: boolean; canCount: boolean; canAdjust?: boolean; notice: string | null; summary: Summary; brands: BrandNode[] };
 type SizeFocus = { id: string; label: string; path: string; quantity: number; barcode: string };
 type MovementRow = {
   id: string;
@@ -101,7 +102,7 @@ function suggestBarcode() {
 }
 
 async function requestCatalog(input: { method: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; query?: string }): Promise<CatalogResponse> {
-  const res = await fetch(`/api/inventory/implants${input.query ?? ""}`, {
+  const res = await inventoryFetch(`/api/inventory/implants${input.query ?? ""}`, {
     method: input.method,
     credentials: "include",
     headers: input.body ? { "Content-Type": "application/json" } : undefined,
@@ -117,6 +118,8 @@ export function ImplantCatalogScreen() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [canEdit, setCanEdit] = useState(false);
   const [canCount, setCanCount] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
+  const backHref = useScopedHref("/inventory/lab");
   const media = useInventoryMedia();
   const [openBrands, setOpenBrands] = useState<string[]>([]);
   const [openModels, setOpenModels] = useState<string[]>([]);
@@ -150,6 +153,7 @@ export function ImplantCatalogScreen() {
     setSummary(data.summary);
     setCanEdit(data.canEdit);
     setCanCount(data.canCount);
+    setCanAdjust(data.canAdjust ?? data.canEdit);
     if (data.notice) setNotice(data.notice);
   }, []);
 
@@ -261,7 +265,7 @@ export function ImplantCatalogScreen() {
     if (savedBarcode.trim()) return;
     for (let attempt = 0; attempt < 6; attempt += 1) {
       const code = suggestBarcode();
-      const res = await fetch(`/api/inventory/media?code=${encodeURIComponent(code)}`, { credentials: "include" });
+      const res = await inventoryFetch(`/api/inventory/media?code=${encodeURIComponent(code)}`, { credentials: "include" });
       const json = (await res.json()) as { success?: boolean; data?: { match: unknown } };
       if (json.success && !json.data?.match) {
         setDraftBarcode(code);
@@ -314,7 +318,7 @@ export function ImplantCatalogScreen() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/inventory/counts", {
+      const res = await inventoryFetch("/api/inventory/counts", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -359,7 +363,7 @@ export function ImplantCatalogScreen() {
         form.set("barcode", draftBarcode);
         form.set("reason", reason);
         if (draftFile) form.set("file", draftFile);
-        const res = await fetch("/api/inventory/implants", { method: "POST", credentials: "include", body: form });
+        const res = await inventoryFetch("/api/inventory/implants", { method: "POST", credentials: "include", body: form });
         const json = (await res.json()) as { success: boolean; data?: CatalogResponse; error?: { message?: string } };
         if (!json.success || !json.data) throw new Error(json.error?.message ?? "שגיאה בשמירה");
         return json.data;
@@ -374,7 +378,7 @@ export function ImplantCatalogScreen() {
         body: { kind: "height", id: heightId, label: draftName, unit: draftUnit, notes: draftNotes, minQuantity: Number(draftMin), reason },
       }));
       if (ok && draftBarcode.trim() !== savedBarcode.trim()) {
-        const response = await fetch("/api/inventory/media", {
+        const response = await inventoryFetch("/api/inventory/media", {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
@@ -397,10 +401,10 @@ export function ImplantCatalogScreen() {
         form.set("entityId", heightId);
         form.set("file", draftFile);
         form.set("makePrimary", "1");
-        const response = await fetch("/api/inventory/media", { method: "POST", credentials: "include", body: form });
+        const response = await inventoryFetch("/api/inventory/media", { method: "POST", credentials: "include", body: form });
         const json = (await response.json()) as { success?: boolean; error?: { message?: string } };
         if (!json.success) setError(json.error?.message ?? "העלאת התמונה נכשלה");
-        else if (previousId) await fetch(`/api/inventory/media?imageId=${previousId}`, { method: "DELETE", credentials: "include" });
+        else if (previousId) await inventoryFetch(`/api/inventory/media?imageId=${previousId}`, { method: "DELETE", credentials: "include" });
       }
       if (ok) await media.reload();
     }
@@ -429,7 +433,7 @@ export function ImplantCatalogScreen() {
     setMovements([]);
     setHistoryLoading(true);
     try {
-      const res = await fetch(`/api/inventory/implants?heightId=${encodeURIComponent(height.id)}`, { credentials: "include" });
+      const res = await inventoryFetch(`/api/inventory/implants?heightId=${encodeURIComponent(height.id)}`, { credentials: "include" });
       const json = (await res.json()) as { success: boolean; data?: { movements: MovementRow[] }; error?: { message?: string } };
       if (!json.success || !json.data) throw new Error(json.error?.message ?? "שגיאה בטעינת ההיסטוריה");
       setMovements(json.data.movements);
@@ -457,7 +461,7 @@ export function ImplantCatalogScreen() {
               setError(null);
               openSizeFocus(hit.entityId, hit.code);
             }} />
-            <Link href="/inventory/lab" className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">חזרה למלאי</Link>
+            <Link href={backHref} className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">חזרה למלאי</Link>
           </div>
         }
       />
@@ -488,7 +492,7 @@ export function ImplantCatalogScreen() {
             </div>
             {canEdit && <Button className="h-9" onClick={() => openAdd("brand")} disabled={busy}><Plus className="h-4 w-4" />חברה</Button>}
           </div>
-          {canEdit && <Input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="סיבה לשינוי כמות (אופציונלי)" aria-label="סיבה" className="h-9" />}
+          {canAdjust && <Input value={reason} onChange={(event) => setReason(event.target.value)} placeholder="סיבה לשינוי כמות (אופציונלי)" aria-label="סיבה" className="h-9" />}
 
           {visible.length === 0 ? <p className="rounded-xl border border-slate-200 bg-white px-3 py-6 text-center text-sm text-slate-500">לא נמצאו פריטים</p> : (
             <div className="space-y-2">
@@ -560,6 +564,7 @@ export function ImplantCatalogScreen() {
                                               <HeightCards
                                                 rows={type.heights}
                                                 canEdit={canEdit}
+                                                canAdjust={canAdjust}
                                                 canCount={canCount}
                                                 busy={busy}
                                                 barcodeOf={(id) => media.byId.get(id)?.barcode ?? ""}
@@ -798,9 +803,10 @@ function Archive({ rows, kind, canEdit, busy, onRestore }: { rows: { id: string;
   );
 }
 
-function HeightCards({ rows, canEdit, canCount, busy, barcodeOf, onQuantity, onEdit, onDelete, onHistory, onCount, onReorder }: {
+function HeightCards({ rows, canEdit, canAdjust, canCount, busy, barcodeOf, onQuantity, onEdit, onDelete, onHistory, onCount, onReorder }: {
   rows: HeightNode[];
   canEdit: boolean;
+  canAdjust: boolean;
   canCount: boolean;
   busy: boolean;
   barcodeOf: (id: string) => string;
@@ -831,7 +837,7 @@ function HeightCards({ rows, canEdit, canCount, busy, barcodeOf, onQuantity, onE
               </div>
             </div>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              {canEdit && <QuantityControl item={row} disabled={busy} onChange={onQuantity} />}
+              {canAdjust && <QuantityControl item={row} disabled={busy} onChange={onQuantity} />}
               <div className="flex flex-wrap items-center gap-1">
                 {canCount && <button type="button" className="text-xs text-slate-600 hover:underline" disabled={busy} onClick={() => onCount(row)}>ספירת מלאי</button>}
                 <HeightActions row={row} canEdit={canEdit} busy={busy} onEdit={onEdit} onDelete={onDelete} onHistory={onHistory} onReorder={onReorder} />

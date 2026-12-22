@@ -13,11 +13,26 @@ import {
   renameDrillNode,
   setDrillActive,
 } from "@/lib/inventory/drills";
+import {
+  adjustOwnerStock,
+  assertOwnerCanAdjust,
+  loadOwnerQuantities,
+  ownerPayload,
+  rejectOwnerCatalogEdit,
+  resolveInventoryOwner,
+  type InventoryOwner,
+} from "@/lib/inventory/owner-stock";
 import { AppError } from "@/lib/errors/app-error";
 
-export async function GET() {
+async function ownerDrills(owner: InventoryOwner) {
+  return { ...ownerPayload(owner), machines: await listDrills(await loadOwnerQuantities(owner.doctorId, "DRILLS")) };
+}
+
+export async function GET(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await resolveInventoryOwner(user, request);
+    if (owner) return jsonOk(await ownerDrills(owner));
     await assertModuleAccess(user, "inventory", "DRILLS_VIEW");
     return jsonOk({ canEdit: isSystemAdminUser(user), machines: await listDrills() });
   } catch (error) {
@@ -34,6 +49,22 @@ async function editor() {
 
 export async function POST(request: Request) {
   try {
+    const sessionUser = await requireSessionUser();
+    const owner = await resolveInventoryOwner(sessionUser, request);
+    if (owner) {
+      assertOwnerCanAdjust(owner);
+      const body = await parseJsonBody<{ kind?: string; bitId?: string; delta?: number; quantity?: number; reason?: string }>(request);
+      if (body.kind !== "adjust" || !body.bitId) rejectOwnerCatalogEdit();
+      await adjustOwnerStock({
+        owner,
+        module: "DRILLS",
+        itemId: body.bitId,
+        ...(body.delta !== undefined ? { delta: body.delta } : { quantity: body.quantity }),
+        reason: body.reason,
+        userId: sessionUser.id,
+      });
+      return jsonOk(await ownerDrills(owner));
+    }
     const user = await editor();
     const body = await parseJsonBody<{
       kind?: string;
@@ -68,6 +99,7 @@ export async function POST(request: Request) {
 
 export async function PATCH(request: Request) {
   try {
+    if (await resolveInventoryOwner(await requireSessionUser(), request)) rejectOwnerCatalogEdit();
     await editor();
     const body = await parseJsonBody<{ kind?: string; id?: string; name?: string; description?: string; active?: boolean }>(request);
     if (!body.id || (body.kind !== "machine" && body.kind !== "type" && body.kind !== "bit")) throw new AppError("VALIDATION_ERROR", "סוג לא תקין", 400);
@@ -82,6 +114,7 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    if (await resolveInventoryOwner(await requireSessionUser(), request)) rejectOwnerCatalogEdit();
     await editor();
     const url = new URL(request.url);
     const kind = url.searchParams.get("kind");

@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/errors/app-error";
+import { ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 import { TITANIUM_HUB_LAST_INDEX } from "@/lib/inventory/titanium-constants";
 
 export { TITANIUM_HUB_LAST_INDEX } from "@/lib/inventory/titanium-constants";
@@ -88,7 +89,7 @@ async function requireCategory() {
   return category;
 }
 
-export async function getTitaniumCatalog(): Promise<{
+export async function getTitaniumCatalog(stock?: OwnerQuantities): Promise<{
   category: TitaniumCategoryNode;
   models: TitaniumModelNode[];
 }> {
@@ -125,7 +126,7 @@ export async function getTitaniumCatalog(): Promise<{
         sizes: radius.sizes.map((size) => ({
           id: size.id,
           label: size.label,
-          quantity: size.quantity,
+          quantity: ownerQuantity(stock, size.id, size.quantity, null),
           sortOrder: size.sortOrder,
           archivedAt: size.archivedAt?.toISOString() ?? null,
         })),

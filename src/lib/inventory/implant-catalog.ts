@@ -1,6 +1,7 @@
 import type { ImplantStockAction } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/errors/app-error";
+import { ownerMinimum, ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 
 export type ImplantHeightNode = {
   id: string;
@@ -114,7 +115,7 @@ export function implantStockState(height: Pick<ImplantHeightNode, "quantity" | "
   return "ok";
 }
 
-export async function getImplantCatalog(): Promise<ImplantCatalog> {
+export async function getImplantCatalog(stock?: OwnerQuantities): Promise<ImplantCatalog> {
   const brands = await prisma.implantBrand.findMany({
     orderBy: { sortOrder: "asc" },
     include: {
@@ -145,7 +146,10 @@ export async function getImplantCatalog(): Promise<ImplantCatalog> {
         name: type.name,
         sortOrder: type.sortOrder,
         archivedAt: type.archivedAt?.toISOString() ?? null,
-        heights: type.heights.map(mapHeight),
+        heights: type.heights.map((height) => {
+          const node = mapHeight(height);
+          return { ...node, quantity: ownerQuantity(stock, node.id, node.quantity, 0), minQuantity: ownerMinimum(stock, node.id, node.minQuantity, 0) };
+        }),
       })),
     })),
   }));

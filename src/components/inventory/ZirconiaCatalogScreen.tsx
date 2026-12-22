@@ -9,10 +9,12 @@ import { Modal } from "@/components/ui/modal";
 import { InventoryModule, StockButtons } from "@/components/inventory/InventoryStockTools";
 import { MediaFace } from "@/components/inventory/InventoryMedia";
 import type { ZirconiaColorNode, ZirconiaHeightNode, ZirconiaMovementRow, ZirconiaStockModel } from "@/lib/inventory/zirconia-stock";
+import { inventoryFetch } from "@/lib/inventory/inventory-scope";
 
 type CatalogResponse = {
   canEdit: boolean;
   canCount?: boolean;
+  canAdjust?: boolean;
   models: ZirconiaStockModel[];
   notice?: string | null;
   movements?: ZirconiaMovementRow[];
@@ -65,7 +67,7 @@ const ACTION_LABEL: Record<string, string> = { IN: "הכנסה", OUT: "הפחת�
 const LOW_KEY = "opal-zirconia-low-threshold";
 
 async function requestCatalog(input: { method: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; query?: string }): Promise<CatalogResponse> {
-  const res = await fetch(`/api/inventory/zirconia${input.query ?? ""}`, {
+  const res = await inventoryFetch(`/api/inventory/zirconia${input.query ?? ""}`, {
     method: input.method,
     credentials: "include",
     headers: input.body ? { "Content-Type": "application/json" } : undefined,
@@ -153,6 +155,7 @@ export function ZirconiaCatalogScreen() {
   const [models, setModels] = useState<ZirconiaStockModel[]>([]);
   const [canEdit, setCanEdit] = useState(false);
   const [canCount, setCanCount] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
   const [item, setItem] = useState<ItemFocus | null>(null);
   const [counted, setCounted] = useState("");
   const [countRows, setCountRows] = useState<CountHistoryRow[]>([]);
@@ -176,6 +179,7 @@ export function ZirconiaCatalogScreen() {
     setModels(data.models);
     setCanEdit(data.canEdit);
     setCanCount(Boolean(data.canCount));
+    setCanAdjust(data.canAdjust ?? data.canEdit);
     if (data.notice) setNotice(data.notice);
   }, []);
 
@@ -320,7 +324,7 @@ export function ZirconiaCatalogScreen() {
     void requestCatalog({ method: "GET", query: `?history=1&heightId=${encodeURIComponent(focus.heightId)}` })
       .then((data) => setHistory({ title: itemTitle(focus), rows: data.movements ?? [] }))
       .catch(() => undefined);
-    void fetch(`/api/inventory/counts?type=ZIRCONIA&itemCounts=1&itemId=${encodeURIComponent(focus.heightId)}`, { credentials: "include" })
+    void inventoryFetch(`/api/inventory/counts?type=ZIRCONIA&itemCounts=1&itemId=${encodeURIComponent(focus.heightId)}`, { credentials: "include" })
       .then((response) => response.json())
       .then((body) => { if (body?.success) setCountRows(body.data.counts ?? []); })
       .catch(() => undefined);
@@ -340,7 +344,7 @@ export function ZirconiaCatalogScreen() {
     setError(null);
     setCountNote(null);
     try {
-      const response = await fetch("/api/inventory/counts", {
+      const response = await inventoryFetch("/api/inventory/counts", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -358,7 +362,7 @@ export function ZirconiaCatalogScreen() {
       }
       const difference = json.data?.itemCount?.difference;
       setCountNote(`הספירה נשמרה בלי לשנות את היתרה. הפרש: ${difference == null ? "—" : difference}. אישור ההתאמה נשאר במסך ספירת המלאי.`);
-      const historyResponse = await fetch(`/api/inventory/counts?type=ZIRCONIA&itemCounts=1&itemId=${encodeURIComponent(item.heightId)}`, { credentials: "include" });
+      const historyResponse = await inventoryFetch(`/api/inventory/counts?type=ZIRCONIA&itemCounts=1&itemId=${encodeURIComponent(item.heightId)}`, { credentials: "include" });
       const historyJson = await historyResponse.json() as { success?: boolean; data?: { counts?: CountHistoryRow[] } };
       if (historyJson.success) setCountRows(historyJson.data?.counts ?? []);
     } catch (err) {
@@ -405,7 +409,7 @@ export function ZirconiaCatalogScreen() {
       />
       {error && <p className="mb-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {notice && <p className="mb-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{notice}</p>}
-      {!canEdit && !loading && <p className="mb-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">צפייה בלבד. עריכה זמינה למנהל.</p>}
+      {!canEdit && !canAdjust && !loading && <p className="mb-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">צפייה בלבד. עריכה זמינה למנהל.</p>}
 
       {loading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-opal-gold" /></div> : (
         <div className="space-y-2">
@@ -610,7 +614,7 @@ export function ZirconiaCatalogScreen() {
                 </ul>
               </div>
             )}
-            {canEdit && edit && (
+            {canAdjust && edit && (edit.heightId || canEdit) && (
               <form className="space-y-2 rounded-xl border border-slate-200 p-3" onSubmit={(event) => { event.preventDefault(); void saveCell(); }}>
                 <p className="text-sm font-bold">עדכון יתרה</p>
                 <p className="text-xs text-slate-500">הפעולה הזו משנה את כמות המלאי מיד. היא נפרדת משמירת הספירה.</p>

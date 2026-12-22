@@ -18,6 +18,18 @@ import {
   saveInventoryCount,
 } from "@/lib/inventory/inventory-count";
 import { AppError } from "@/lib/errors/app-error";
+import type { InventoryModuleType } from "@prisma/client";
+import { listCountableItems } from "@/lib/inventory/inventory-count-items";
+import {
+  adjustOwnerStock,
+  assertOwnerCanAdjust,
+  listOwnerMovements,
+  loadOwnerQuantities,
+  ownerPayload,
+  rejectOwnerCatalogEdit,
+  resolveInventoryOwner,
+  type InventoryOwner,
+} from "@/lib/inventory/owner-stock";
 
 async function viewer(typeRaw: string | null) {
   const user = await requireSessionUser();
@@ -34,8 +46,28 @@ async function editor(typeRaw: string | null) {
   return viewed;
 }
 
+async function ownerItems(owner: InventoryOwner, type: InventoryModuleType) {
+  return { ...ownerPayload(owner), items: await listCountableItems(type, await loadOwnerQuantities(owner.doctorId, type)), counts: [] };
+}
+
+/** Doctor stock has balances and movements only; lab counting sessions stay with the lab stock. */
+async function ownerGet(request: Request, owner: InventoryOwner) {
+  const url = new URL(request.url);
+  const type = parseInventoryModuleType(url.searchParams.get("type"));
+  const itemId = url.searchParams.get("itemId")?.trim();
+  if (url.searchParams.get("history") === "1") {
+    if (!itemId) throw new AppError("VALIDATION_ERROR", "חסר פריט", 400);
+    return { ...ownerPayload(owner), movements: await listOwnerMovements(owner.doctorId, type, itemId) };
+  }
+  if (url.searchParams.get("itemCounts") === "1") return { ...ownerPayload(owner), counts: [] };
+  if (url.searchParams.get("countId")) rejectOwnerCatalogEdit();
+  return ownerItems(owner, type);
+}
+
 export async function GET(request: Request) {
   try {
+    const owner = await resolveInventoryOwner(await requireSessionUser(), request);
+    if (owner) return jsonOk(await ownerGet(request, owner));
     const url = new URL(request.url);
     const { type, canEdit, canCount } = await viewer(url.searchParams.get("type"));
     if (url.searchParams.get("history") === "1") {
@@ -71,6 +103,15 @@ export async function POST(request: Request) {
       location?: string;
       lines?: { itemId: string; countedQuantity: number | null; notes?: string }[];
     }>(request);
+    const sessionUser = await requireSessionUser();
+    const owner = await resolveInventoryOwner(sessionUser, request);
+    if (owner) {
+      assertOwnerCanAdjust(owner);
+      if (body.action !== "adjust" || !body.itemId) rejectOwnerCatalogEdit();
+      const type = parseInventoryModuleType(body.type ?? null);
+      await adjustOwnerStock({ owner, module: type, itemId: body.itemId, delta: body.delta, userId: sessionUser.id });
+      return jsonOk(await ownerItems(owner, type));
+    }
     if (body.action === "adjust") {
       const { user, type } = await editor(body.type ?? null);
       if (!body.itemId || body.delta === undefined) throw new AppError("VALIDATION_ERROR", "חסרה כמות", 400);

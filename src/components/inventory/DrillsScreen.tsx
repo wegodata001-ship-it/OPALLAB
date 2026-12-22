@@ -9,6 +9,7 @@ import { Modal } from "@/components/ui/modal";
 import { InventoryModule, StockButtons, useInventoryView } from "@/components/inventory/InventoryStockTools";
 import { BarcodeScanBox, MediaFace } from "@/components/inventory/InventoryMedia";
 import { DRILL_CATALOG_ID } from "@/lib/inventory/inventory-media-shared";
+import { inventoryFetch } from "@/lib/inventory/inventory-scope";
 
 type Bit = { id: string; label: string; quantity: number | null; updatedAt: string; updatedByName: string };
 type DrillTypeRow = { id: string; name: string; note: string; active: boolean; updatedAt: string; bits: Bit[] };
@@ -27,20 +28,20 @@ const REPORT_KIND: Record<ReportKind, string> = {
 };
 
 async function requestDrills(input?: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; query?: string }) {
-  const res = await fetch(`/api/inventory/drills${input?.query ?? ""}`, {
+  const res = await inventoryFetch(`/api/inventory/drills${input?.query ?? ""}`, {
     method: input?.method ?? "GET",
     credentials: "include",
     headers: input?.body ? { "Content-Type": "application/json" } : undefined,
     body: input?.body ? JSON.stringify(input.body) : undefined,
   });
-  const json = (await res.json()) as { success: boolean; data?: { canEdit: boolean; machines: Machine[]; archived?: boolean }; error?: { message?: string } };
+  const json = (await res.json()) as { success: boolean; data?: { canEdit: boolean; canAdjust?: boolean; owner?: { doctorId: string; doctorName: string }; machines: Machine[]; archived?: boolean }; error?: { message?: string } };
   if (!json.success || !json.data) throw new Error(json.error?.message ?? "השמירה נכשלה");
   return json.data;
 }
 
 async function downloadDrillFile(params: Record<string, string>) {
   const query = new URLSearchParams(params);
-  const response = await fetch(`/api/inventory/drills/export?${query.toString()}`, { credentials: "include" });
+  const response = await inventoryFetch(`/api/inventory/drills/export?${query.toString()}`, { credentials: "include" });
   const type = response.headers.get("content-type") ?? "";
   if (!response.ok || (!type.includes("pdf") && !type.includes("sheet"))) {
     const json = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -56,7 +57,7 @@ async function downloadDrillFile(params: Record<string, string>) {
 }
 
 async function requestCountsHistory(itemId: string, title: string) {
-  const response = await fetch(`/api/inventory/counts?type=DRILLS&history=1&itemId=${itemId}`, { credentials: "include" });
+  const response = await inventoryFetch(`/api/inventory/counts?type=DRILLS&history=1&itemId=${itemId}`, { credentials: "include" });
   const json = (await response.json()) as { success: boolean; data?: { movements: { id: string; action: string; quantityBefore: number; quantityChange: number; quantityAfter: number; reason: string; userName: string; createdAt: string }[] }; error?: { message?: string } };
   if (!json.success || !json.data) throw new Error(json.error?.message ?? "היסטוריה לא נטענה");
   return { title, rows: json.data.movements };
@@ -70,6 +71,8 @@ export function DrillsScreen() {
   const [, setMode] = useInventoryView("DRILLS");
   const [machines, setMachines] = useState<Machine[]>([]);
   const [canEdit, setCanEdit] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
+  const [owned, setOwned] = useState(false);
   const [machineId, setMachineId] = useState<string | null>(null);
   const [openTypes, setOpenTypes] = useState<string[]>([]);
   const [focusBit, setFocusBit] = useState<string | null>(null);
@@ -96,9 +99,11 @@ export function DrillsScreen() {
   const [history, setHistory] = useState<{ title: string; rows: { id: string; action: string; quantityBefore: number; quantityChange: number; quantityAfter: number; reason: string; userName: string; createdAt: string }[] | null } | null>(null);
   const [historyBit, setHistoryBit] = useState("");
 
-  const apply = useCallback((data: { canEdit: boolean; machines: Machine[] }) => {
+  const apply = useCallback((data: { canEdit: boolean; canAdjust?: boolean; owner?: unknown; machines: Machine[] }) => {
     setMachines(data.machines);
     setCanEdit(data.canEdit);
+    setCanAdjust(data.canAdjust ?? data.canEdit);
+    setOwned(Boolean(data.owner));
   }, []);
 
   useEffect(() => {
@@ -180,9 +185,9 @@ export function DrillsScreen() {
       {loading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-opal-gold" /></div> : (
         <div className="space-y-3">
           <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2">
-            <Button variant="outline" className="h-9" onClick={() => { setReport((current) => ({ ...current, model: machine?.name ?? "" })); setShowReports(true); }}>דוחות וייצוא</Button>
+            {!owned && <Button variant="outline" className="h-9" onClick={() => { setReport((current) => ({ ...current, model: machine?.name ?? "" })); setShowReports(true); }}>דוחות וייצוא</Button>}
             <Button variant="outline" className="h-9" onClick={() => { setHistoryBit(materials[0]?.bits[0]?.id ?? ""); setHistory({ title: machine?.name ?? "תנועות", rows: null }); }}>היסטוריית תנועות</Button>
-            <Button variant="outline" className="h-9" onClick={() => setMode("count")}>ספירת מלאי</Button>
+            {!owned && <Button variant="outline" className="h-9" onClick={() => setMode("count")}>ספירת מלאי</Button>}
             <Button variant="outline" className="h-9" onClick={() => setShowScan((value) => !value)}>סריקת ברקוד</Button>
             <span className="ms-auto flex items-center gap-2">
               <MediaFace kind="catalog" id={DRILL_CATALOG_ID} name="מלאי מקדחים" canEdit={canEdit} />
@@ -262,13 +267,13 @@ export function DrillsScreen() {
                               <div className="min-w-0 flex-1">
                                 <p className="font-bold text-slate-900">{bit.label}</p>
                                 <p className={`text-lg font-bold ${bit.quantity === 0 ? "text-red-700" : "text-slate-900"}`}>{bit.quantity ?? "—"}{bit.quantity === 0 ? " · אפס" : ""}</p>
-                                <p className="text-xs text-slate-500">{new Date(bit.updatedAt).toLocaleString("he-IL")}{bit.updatedByName ? ` · ${bit.updatedByName}` : ""}</p>
+                                {bit.updatedAt && <p className="text-xs text-slate-500">{new Date(bit.updatedAt).toLocaleString("he-IL")}{bit.updatedByName ? ` · ${bit.updatedByName}` : ""}</p>}
                               </div>
                             </div>
                             <div className="mt-2 flex flex-wrap gap-2">
-                              {canEdit && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setDraft({ name: "", description: "", quantity: "", barcode: "", reason: "" }); setDialog({ type: "qty", mode: "add", bitId: bit.id, model: machine.name, material: type.name, number: bit.label, current: bit.quantity }); }}><Plus className="h-3.5 w-3.5" />הוספה</Button>}
-                              {canEdit && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setDraft({ name: "", description: "", quantity: "", barcode: "", reason: "" }); setDialog({ type: "qty", mode: "subtract", bitId: bit.id, model: machine.name, material: type.name, number: bit.label, current: bit.quantity }); }}><Minus className="h-3.5 w-3.5" />הפחתה</Button>}
-                              {canEdit && <button type="button" className="text-xs text-slate-700 hover:underline" onClick={() => { setDraft({ name: "", description: "", quantity: "", barcode: "", reason: "" }); setDialog({ type: "qty", mode: "set", bitId: bit.id, model: machine.name, material: type.name, number: bit.label, current: bit.quantity }); }}>קביעת כמות</button>}
+                              {canAdjust && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setDraft({ name: "", description: "", quantity: "", barcode: "", reason: "" }); setDialog({ type: "qty", mode: "add", bitId: bit.id, model: machine.name, material: type.name, number: bit.label, current: bit.quantity }); }}><Plus className="h-3.5 w-3.5" />הוספה</Button>}
+                              {canAdjust && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setDraft({ name: "", description: "", quantity: "", barcode: "", reason: "" }); setDialog({ type: "qty", mode: "subtract", bitId: bit.id, model: machine.name, material: type.name, number: bit.label, current: bit.quantity }); }}><Minus className="h-3.5 w-3.5" />הפחתה</Button>}
+                              {canAdjust && <button type="button" className="text-xs text-slate-700 hover:underline" onClick={() => { setDraft({ name: "", description: "", quantity: "", barcode: "", reason: "" }); setDialog({ type: "qty", mode: "set", bitId: bit.id, model: machine.name, material: type.name, number: bit.label, current: bit.quantity }); }}>קביעת כמות</button>}
                               <button type="button" className="text-xs text-slate-700 hover:underline" onClick={() => void requestCountsHistory(bit.id, `${machine.name} / ${type.name} / ${bit.label}`).then(setHistory).catch((err: unknown) => setError(err instanceof Error ? err.message : "היסטוריה לא נטענה"))}>היסטוריה</button>
                               {canEdit && <button type="button" className="text-xs text-slate-700 hover:underline" onClick={() => { setDraft({ name: bit.label, description: "", quantity: "", barcode: "", reason: "" }); setDialog({ type: "rename-bit", id: bit.id }); }}>עריכת מספר</button>}
                               {canEdit && <button type="button" className="text-xs text-red-600 hover:underline" onClick={() => setDialog({ type: "delete", kind: "bit", id: bit.id, name: bit.label })}>מחיקה</button>}

@@ -6,6 +6,16 @@ import { isSystemAdminUser } from "@/lib/user-roles";
 import { canParticipateInInventoryCount } from "@/lib/inventory/inventory-count";
 import { setInventoryBarcode, uploadInventoryImage } from "@/lib/inventory/inventory-media";
 import {
+  adjustOwnerStock,
+  assertOwnerCanAdjust,
+  listOwnerMovements,
+  loadOwnerQuantities,
+  ownerPayload,
+  rejectOwnerCatalogEdit,
+  resolveInventoryOwner,
+  type InventoryOwner,
+} from "@/lib/inventory/owner-stock";
+import {
   adjustImplantStock,
   createImplantBrand,
   createImplantHeight,
@@ -65,9 +75,19 @@ async function attachNewHeightMedia(id: string, userId: string, barcode: string,
   }
 }
 
+async function ownerCatalog(owner: InventoryOwner) {
+  return { ...ownerPayload(owner), notice: null, ...(await getImplantCatalog(await loadOwnerQuantities(owner.doctorId, "IMPLANTS"))) };
+}
+
 export async function GET(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await resolveInventoryOwner(user, request);
+    if (owner) {
+      const heightId = new URL(request.url).searchParams.get("heightId");
+      if (heightId) return jsonOk({ movements: await listOwnerMovements(owner.doctorId, "IMPLANTS", heightId) });
+      return jsonOk(await ownerCatalog(owner));
+    }
     await assertModuleAccess(user, "inventory", "IMPLANT_VIEW");
     const heightId = new URL(request.url).searchParams.get("heightId");
     if (heightId) return jsonOk({ movements: await listImplantMovements(heightId) });
@@ -80,6 +100,24 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await resolveInventoryOwner(user, request);
+    if (owner) {
+      assertOwnerCanAdjust(owner);
+      if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) rejectOwnerCatalogEdit();
+      const body = await parseJsonBody<{ kind?: string; heightId?: string; action?: string; quantity?: number; reason?: string }>(request);
+      if (body.kind !== "stock" || !body.heightId) rejectOwnerCatalogEdit();
+      const action = parseAction(body.action);
+      const amount = body.quantity ?? Number.NaN;
+      await adjustOwnerStock({
+        owner,
+        module: "IMPLANTS",
+        itemId: body.heightId,
+        ...(action === "SET" ? { quantity: amount } : { delta: action === "IN" ? amount : -amount }),
+        reason: body.reason,
+        userId: user.id,
+      });
+      return jsonOk(await ownerCatalog(owner));
+    }
     await assertModuleAccess(user, "inventory", "IMPLANT_EDIT");
     await assertCanManageInventory(user);
     const contentType = request.headers.get("content-type") ?? "";
@@ -162,6 +200,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const user = await requireSessionUser();
+    if (await resolveInventoryOwner(user, request)) rejectOwnerCatalogEdit();
     await assertModuleAccess(user, "inventory", "IMPLANT_EDIT");
     await assertCanManageInventory(user);
     const body = await parseJsonBody<{
@@ -217,6 +256,7 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const user = await requireSessionUser();
+    if (await resolveInventoryOwner(user, request)) rejectOwnerCatalogEdit();
     await assertModuleAccess(user, "inventory", "IMPLANT_EDIT");
     await assertCanManageInventory(user);
     const url = new URL(request.url);

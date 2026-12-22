@@ -7,10 +7,11 @@ import { Header } from "@/components/layout/sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import { InventoryModule, StockButtons, queueInventoryScan, useInventoryView } from "@/components/inventory/InventoryStockTools";
+import { InventoryModule, StockButtons, queueInventoryScan, useInventoryView, useScopedHref } from "@/components/inventory/InventoryStockTools";
 import { BarcodeScanBox, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { barcodeMarkup } from "@/lib/inventory/barcode-svg";
 import { cn } from "@/lib/utils";
+import { inventoryFetch } from "@/lib/inventory/inventory-scope";
 
 type Part = { id: string; name: string; code: string; quantity: number; unit: string; notes: string; minQuantity: number | null };
 type PartFocus = { id: string; name: string; code: string; quantity: number; barcode: string };
@@ -61,13 +62,13 @@ function monthStart() {
 
 async function requestParts(input: { method?: "GET" | "POST" | "PATCH" | "DELETE"; body?: unknown; query?: string }) {
   const form = typeof FormData !== "undefined" && input.body instanceof FormData;
-  const res = await fetch(`/api/inventory/doctor-parts${input.query ?? ""}`, {
+  const res = await inventoryFetch(`/api/inventory/doctor-parts${input.query ?? ""}`, {
     method: input.method ?? "GET",
     credentials: "include",
     headers: input.body && !form ? { "Content-Type": "application/json" } : undefined,
     body: form ? input.body as FormData : input.body ? JSON.stringify(input.body) : undefined,
   });
-  const json = (await res.json()) as { success: boolean; data?: { parts?: Part[]; summary?: Summary; canEdit?: boolean; movements?: Movement[]; notice?: string | null }; error?: { message?: string } };
+  const json = (await res.json()) as { success: boolean; data?: { parts?: Part[]; summary?: Summary | null; canEdit?: boolean; canAdjust?: boolean; movements?: Movement[]; notice?: string | null }; error?: { message?: string } };
   if (!json.success || !json.data) throw new Error(json.error?.message ?? "שגיאה בשמירה");
   return json.data;
 }
@@ -78,6 +79,8 @@ export function DoctorPartsScreen() {
   const [parts, setParts] = useState<Part[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [canEdit, setCanEdit] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
+  const backHref = useScopedHref("/inventory/lab");
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState(monthStart);
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
@@ -98,6 +101,7 @@ export function DoctorPartsScreen() {
     setParts(data.parts ?? []);
     setSummary(data.summary ?? null);
     setCanEdit(Boolean(data.canEdit));
+    setCanAdjust(Boolean(data.canAdjust ?? data.canEdit));
   }, [from, to]);
 
   useEffect(() => {
@@ -109,6 +113,7 @@ export function DoctorPartsScreen() {
         setParts(data.parts ?? []);
         setSummary(data.summary ?? null);
         setCanEdit(Boolean(data.canEdit));
+        setCanAdjust(Boolean(data.canAdjust ?? data.canEdit));
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : "שגיאה בטעינה");
       } finally {
@@ -185,7 +190,7 @@ export function DoctorPartsScreen() {
     if (savedBarcode.trim()) return;
     for (let attempt = 0; attempt < 6; attempt += 1) {
       const code = suggestBarcode();
-      const res = await fetch(`/api/inventory/media?code=${encodeURIComponent(code)}`, { credentials: "include" });
+      const res = await inventoryFetch(`/api/inventory/media?code=${encodeURIComponent(code)}`, { credentials: "include" });
       const json = (await res.json()) as { success?: boolean; data?: { match: unknown } };
       if (json.success && !json.data?.match) {
         setDraft((current) => ({ ...current, barcode: code }));
@@ -239,7 +244,7 @@ export function DoctorPartsScreen() {
         },
       });
       if (draft.barcode.trim() !== savedBarcode.trim()) {
-        const response = await fetch("/api/inventory/media", {
+        const response = await inventoryFetch("/api/inventory/media", {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
@@ -262,10 +267,10 @@ export function DoctorPartsScreen() {
         form.set("entityId", editing.id);
         form.set("file", draftFile);
         form.set("makePrimary", "1");
-        const response = await fetch("/api/inventory/media", { method: "POST", credentials: "include", body: form });
+        const response = await inventoryFetch("/api/inventory/media", { method: "POST", credentials: "include", body: form });
         const json = (await response.json()) as { success?: boolean; error?: { message?: string } };
         if (!json.success) throw new Error(json.error?.message ?? "העלאת התמונה נכשלה");
-        if (previousId) await fetch(`/api/inventory/media?imageId=${previousId}`, { method: "DELETE", credentials: "include" });
+        if (previousId) await inventoryFetch(`/api/inventory/media?imageId=${previousId}`, { method: "DELETE", credentials: "include" });
       }
     });
     if (ok) {
@@ -306,7 +311,7 @@ export function DoctorPartsScreen() {
               setError(null);
               openFocus(part, hit.code);
             }} />
-            <Link href="/inventory/lab" className="text-sm font-medium text-slate-600 hover:underline">חזרה למלאי</Link>
+            <Link href={backHref} className="text-sm font-medium text-slate-600 hover:underline">חזרה למלאי</Link>
           </div>
         }
       />
@@ -318,9 +323,9 @@ export function DoctorPartsScreen() {
           {notice && <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">{notice}</p>}
           <section className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {[
-              ["סוגי חלקים", summary?.partCount ?? 0],
-              ["סך יתרות", summary?.totalQuantity ?? 0],
-              ["מלאי שלילי", summary?.negativeCount ?? 0],
+              ["סוגי חלקים", summary?.partCount ?? parts.length],
+              ["סך יתרות", summary?.totalQuantity ?? parts.reduce((sum, part) => sum + part.quantity, 0)],
+              ["מלאי שלילי", summary?.negativeCount ?? parts.filter((part) => part.quantity < 0).length],
               ["תנועות בתקופה", summary?.movementCount ?? 0],
             ].map(([label, value]) => (
               <div key={String(label)} className="rounded-2xl bg-slate-900 px-3 py-3 text-white">
@@ -366,7 +371,7 @@ export function DoctorPartsScreen() {
                   </thead>
                   <tbody>
                     {visible.map((part) => (
-                      <PartRow key={part.id} part={part} barcode={media.byId.get(part.id)?.barcode ?? ""} canEdit={canEdit} busy={busy} onDelta={(delta) => void run(() => requestParts({ method: "PATCH", body: { id: part.id, delta } }).then(() => undefined))} onQuantity={(quantity) => void run(() => requestParts({ method: "PATCH", body: { id: part.id, quantity } }).then(() => undefined))} onHistory={() => void openHistory(part.id)} onEdit={() => openEdit(part)} onCount={() => { queueInventoryScan("DOCTOR_PARTS", { entityId: part.id, code: media.byId.get(part.id)?.barcode ?? "" }); setStockMode("count"); }} onDelete={() => setDialog({ type: "delete", part })} />
+                      <PartRow key={part.id} part={part} barcode={media.byId.get(part.id)?.barcode ?? ""} canEdit={canEdit} canAdjust={canAdjust} busy={busy} onDelta={(delta) => void run(() => requestParts({ method: "PATCH", body: { id: part.id, delta } }).then(() => undefined))} onQuantity={(quantity) => void run(() => requestParts({ method: "PATCH", body: { id: part.id, quantity } }).then(() => undefined))} onHistory={() => void openHistory(part.id)} onEdit={() => openEdit(part)} onCount={() => { queueInventoryScan("DOCTOR_PARTS", { entityId: part.id, code: media.byId.get(part.id)?.barcode ?? "" }); setStockMode("count"); }} onDelete={() => setDialog({ type: "delete", part })} />
                     ))}
                   </tbody>
                 </table>
@@ -374,7 +379,7 @@ export function DoctorPartsScreen() {
               <ul className="space-y-3 md:hidden">
                 {visible.map((part) => (
                   <li key={part.id} className="rounded-2xl border border-slate-200 bg-white p-4">
-                    <PartBody part={part} barcode={media.byId.get(part.id)?.barcode ?? ""} canEdit={canEdit} busy={busy} onDelta={(delta) => void run(() => requestParts({ method: "PATCH", body: { id: part.id, delta } }).then(() => undefined))} onQuantity={(quantity) => void run(() => requestParts({ method: "PATCH", body: { id: part.id, quantity } }).then(() => undefined))} onHistory={() => void openHistory(part.id)} onEdit={() => openEdit(part)} onCount={() => { queueInventoryScan("DOCTOR_PARTS", { entityId: part.id, code: media.byId.get(part.id)?.barcode ?? "" }); setStockMode("count"); }} onDelete={() => setDialog({ type: "delete", part })} />
+                    <PartBody part={part} barcode={media.byId.get(part.id)?.barcode ?? ""} canEdit={canEdit} canAdjust={canAdjust} busy={busy} onDelta={(delta) => void run(() => requestParts({ method: "PATCH", body: { id: part.id, delta } }).then(() => undefined))} onQuantity={(quantity) => void run(() => requestParts({ method: "PATCH", body: { id: part.id, quantity } }).then(() => undefined))} onHistory={() => void openHistory(part.id)} onEdit={() => openEdit(part)} onCount={() => { queueInventoryScan("DOCTOR_PARTS", { entityId: part.id, code: media.byId.get(part.id)?.barcode ?? "" }); setStockMode("count"); }} onDelete={() => setDialog({ type: "delete", part })} />
                   </li>
                 ))}
               </ul>
@@ -457,8 +462,8 @@ export function DoctorPartsScreen() {
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="outline" onClick={() => setFocus(null)}>סגירה</Button>
               <Button variant="outline" onClick={() => { queueInventoryScan("DOCTOR_PARTS", { entityId: focus.id, code: focus.barcode }); setFocus(null); setStockMode("count"); }}>ספירת מלאי</Button>
-              {canEdit && <Button disabled={busy} onClick={() => void run(() => requestParts({ method: "PATCH", body: { id: focus.id, delta: 1 } }).then(() => setFocus((current) => current ? { ...current, quantity: current.quantity + 1 } : current)))}>הוספת כמות</Button>}
-              {canEdit && <Button variant="outline" disabled={busy} onClick={() => void run(() => requestParts({ method: "PATCH", body: { id: focus.id, delta: -1 } }).then(() => setFocus((current) => current ? { ...current, quantity: current.quantity - 1 } : current)))}>הפחתת כמות</Button>}
+              {canAdjust && <Button disabled={busy} onClick={() => void run(() => requestParts({ method: "PATCH", body: { id: focus.id, delta: 1 } }).then(() => setFocus((current) => current ? { ...current, quantity: current.quantity + 1 } : current)))}>הוספת כמות</Button>}
+              {canAdjust && <Button variant="outline" disabled={busy} onClick={() => void run(() => requestParts({ method: "PATCH", body: { id: focus.id, delta: -1 } }).then(() => setFocus((current) => current ? { ...current, quantity: current.quantity - 1 } : current)))}>הפחתת כמות</Button>}
             </div>
           </div>
         )}
@@ -517,7 +522,7 @@ function PartRow(props: PartActions & { part: Part; barcode: string }) {
       <td className="px-3 py-2"><Status part={props.part} /></td>
       <td className="px-3 py-2">
         <div className="flex flex-wrap items-center gap-1">
-          {props.canEdit && <QtyControl part={props.part} disabled={props.busy} onDelta={props.onDelta} onQuantity={props.onQuantity} />}
+          {props.canAdjust && <QtyControl part={props.part} disabled={props.busy} onDelta={props.onDelta} onQuantity={props.onQuantity} />}
           <Button size="sm" variant="ghost" onClick={props.onHistory}>היסטוריה</Button>
           {props.canEdit && <RowButtons {...props} />}
         </div>
@@ -545,7 +550,7 @@ function PartBody(props: PartActions & { part: Part; barcode: string }) {
         </div>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        {props.canEdit && <QtyControl part={props.part} disabled={props.busy} onDelta={props.onDelta} onQuantity={props.onQuantity} />}
+        {props.canAdjust && <QtyControl part={props.part} disabled={props.busy} onDelta={props.onDelta} onQuantity={props.onQuantity} />}
         <Button size="sm" variant="ghost" onClick={props.onHistory}>היסטוריה</Button>
         {props.canEdit && <RowButtons {...props} />}
       </div>
@@ -560,6 +565,7 @@ function Status({ part }: { part: Pick<Part, "quantity" | "minQuantity"> }) {
 
 type PartActions = {
   canEdit: boolean;
+  canAdjust: boolean;
   busy: boolean;
   onDelta: (delta: number) => void;
   onQuantity: (quantity: number) => void;

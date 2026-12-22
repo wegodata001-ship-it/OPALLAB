@@ -2,6 +2,7 @@ import { Prisma, type DoctorPartMovementType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/errors/app-error";
 import { mergeDoctorPartSelections, type DoctorPartSelection } from "@/lib/inventory/doctor-parts-rules";
+import { ownerMinimum, ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 
 type Tx = Prisma.TransactionClient;
 
@@ -73,7 +74,7 @@ function mapPart(row: {
   };
 }
 
-export async function listDoctorParts(): Promise<DoctorPartRow[]> {
+export async function listDoctorParts(stock?: OwnerQuantities): Promise<DoctorPartRow[]> {
   const rows = await prisma.doctorPart.findMany({
     where: { archivedAt: null },
     orderBy: { name: "asc" },
@@ -83,7 +84,11 @@ export async function listDoctorParts(): Promise<DoctorPartRow[]> {
     select: { itemId: true, minQuantity: true },
   });
   const mins = new Map(thresholds.map((row) => [row.itemId, row.minQuantity]));
-  return rows.map((row) => mapPart(row, mins.get(row.id) ?? null));
+  return rows.map((row) => {
+    const part = mapPart(row, mins.get(row.id) ?? null);
+    if (!stock) return part;
+    return { ...part, quantity: ownerQuantity(stock, row.id, part.quantity, 0), minQuantity: ownerMinimum(stock, row.id, part.minQuantity, null), updatedAt: stock.get(row.id)?.updatedAt ?? part.updatedAt };
+  });
 }
 
 export async function doctorPartSummary(from?: Date, to?: Date) {
