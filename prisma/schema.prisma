@@ -1948,3 +1948,18 @@ model CalendarEvent {
   @@index([orderId])
   @@index([doctorId])
 }
+
+/// Saved row and column names for one inventory fill table. Catalog products stay on their own records.
+model InventoryFillLayout {
+  id          String              @id @default(cuid())
+  module      InventoryModuleType
+  tableId     String
+  targetKey   String              @default("")
+  rows        String[]
+  columns     String[]
+  updatedById String?
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@unique([module, tableId, targetKey])
+}

@@ -118,6 +118,8 @@ function FillDialog({ type, onClose }: { type: InventoryModuleType; onClose: () 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [changes, setChanges] = useState<FillChange[] | null>(null);
   const [canSave, setCanSave] = useState(false);
+  const [canManageStructure, setCanManageStructure] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,10 +136,11 @@ function FillDialog({ type, onClose }: { type: InventoryModuleType; onClose: () 
       if (nextTable) query.set("table", nextTable);
       if (nextTarget) query.set("target", nextTarget);
       const response = await inventoryFetch(`/api/inventory/fill-table?${query}`, { credentials: "include" });
-      const json = await response.json() as { success?: boolean; data?: { canSave: boolean; tables: Array<{ id: string; title: string }>; grid: FillGrid }; error?: { message?: string } };
+      const json = await response.json() as { success?: boolean; data?: { canSave: boolean; canManageStructure?: boolean; tables: Array<{ id: string; title: string }>; grid: FillGrid }; error?: { message?: string } };
       if (!response.ok || !json.success || !json.data) throw new Error(json.error?.message || "טעינת הטבלה נכשלה");
       setTables(json.data.tables);
       setCanSave(json.data.canSave);
+      setCanManageStructure(Boolean(json.data.canManageStructure));
       setGrid(json.data.grid);
       setTableId(json.data.grid.tableId);
       setTargetId(json.data.grid.targetId);
@@ -281,15 +284,20 @@ function FillDialog({ type, onClose }: { type: InventoryModuleType; onClose: () 
             </select>
           </label>
         )}
-        {grid && grid.targets.length > 0 && grid.targets[0]?.id && (
-          <label className="block text-sm">
-            דגם
-            <select className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" value={targetId ?? ""} onChange={(event) => { const next = event.target.value || null; setTargetId(next); void load(tableId, next); }}>
-              <option value="">בחרו דגם</option>
-              {grid.targets.map((target) => <option key={target.id} value={target.id}>{target.label}</option>)}
-            </select>
-          </label>
-        )}
+        <div className="flex flex-wrap items-end gap-2">
+          {grid && grid.targets.length > 0 && grid.targets[0]?.id && (
+            <label className="block min-w-56 flex-1 text-sm">
+              דגם
+              <select className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" value={targetId ?? ""} onChange={(event) => { const next = event.target.value || null; setTargetId(next); void load(tableId, next); }}>
+                <option value="">בחרו דגם</option>
+                {grid.targets.map((target) => <option key={target.id} value={target.id}>{target.label}</option>)}
+              </select>
+            </label>
+          )}
+          {canManageStructure && (
+            <Button type="button" variant="outline" disabled={loading || Boolean(grid?.targets.length && !grid.targetId)} onClick={() => setManageOpen(true)}>ניהול</Button>
+          )}
+        </div>
         {loading && <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">טוען כמויות...</p>}
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         {saved && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{saved}</p>}
@@ -352,6 +360,125 @@ function FillDialog({ type, onClose }: { type: InventoryModuleType; onClose: () 
             )}
           </div>
         )}
+      </div>
+      {manageOpen && grid && (
+        <ManageDialog
+          module={type}
+          tableId={tableId || grid.tableId}
+          targetId={targetId}
+          kind={grid.kind}
+          rows={grid.rows}
+          columns={grid.columns}
+          onClose={() => setManageOpen(false)}
+          onSaved={(next) => {
+            setGrid(next);
+            setTargetId(next.targetId);
+            setDrafts({});
+            setChanges(null);
+            setSaved(null);
+            notifyInventoryChanged();
+          }}
+        />
+      )}
+    </Modal>
+  );
+}
+
+function ManageDialog({
+  module,
+  tableId,
+  targetId,
+  kind,
+  rows,
+  columns,
+  onClose,
+  onSaved,
+}: {
+  module: InventoryModuleType;
+  tableId: string;
+  targetId: string | null;
+  kind: "grid" | "list";
+  rows: string[];
+  columns: string[];
+  onClose: () => void;
+  onSaved: (grid: FillGrid) => void;
+}) {
+  const [action, setAction] = useState<"add-row" | "add-column" | "rename-row" | "rename-column">("add-row");
+  const [from, setFrom] = useState(rows[0] ?? "");
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+
+  const choices = action.endsWith("column") ? columns : rows;
+
+  async function submit(confirmed: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      const previewResponse = await inventoryFetch("/api/inventory/fill-table", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "structure-preview", module, tableId, targetId, structureAction: action, name, from: action.startsWith("rename") ? from : null }),
+      });
+      const previewJson = await previewResponse.json() as { success?: boolean; data?: { needsConfirm: boolean; message: string }; error?: { message?: string } };
+      if (!previewResponse.ok || !previewJson.success || !previewJson.data) throw new Error(previewJson.error?.message || "בדיקת השינוי נכשלה");
+      if (previewJson.data.needsConfirm && !confirmed) {
+        setConfirm(previewJson.data.message);
+        return;
+      }
+      const response = await inventoryFetch("/api/inventory/fill-table", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "structure-apply", module, tableId, targetId, structureAction: action, name, from: action.startsWith("rename") ? from : null, confirm: true }),
+      });
+      const json = await response.json() as { success?: boolean; data?: { grid: FillGrid }; error?: { message?: string } };
+      if (!response.ok || !json.success || !json.data?.grid) throw new Error(json.error?.message || "שמירת מבנה הטבלה נכשלה");
+      onSaved(json.data.grid);
+      setName("");
+      setConfirm(null);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "שמירת מבנה הטבלה נכשלה");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title="ניהול מבנה הטבלה" className="max-w-lg" overlayClassName="z-[60]">
+      <div className="space-y-3" dir="rtl">
+        <p className="text-sm text-slate-600">השורות והעמודות משותפות לקטלוג. הכמויות נשארות נפרדות למעבדה ולכל רופא. שינוי שם לא מוחק כמויות.</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant={action === "add-row" ? "default" : "outline"} onClick={() => { setAction("add-row"); setConfirm(null); }}>הוסף שורה</Button>
+          {kind === "grid" && <Button type="button" variant={action === "add-column" ? "default" : "outline"} onClick={() => { setAction("add-column"); setConfirm(null); }}>הוסף עמודה</Button>}
+          <Button type="button" variant={action === "rename-row" ? "default" : "outline"} onClick={() => { setAction("rename-row"); setFrom(rows[0] ?? ""); setConfirm(null); }}>עריכת שם שורה</Button>
+          {kind === "grid" && <Button type="button" variant={action === "rename-column" ? "default" : "outline"} onClick={() => { setAction("rename-column"); setFrom(columns[0] ?? ""); setConfirm(null); }}>עריכת שם עמודה</Button>}
+        </div>
+        {action.startsWith("rename") && (
+          <label className="block text-sm">
+            שם נוכחי
+            <select className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-2" value={from} onChange={(event) => setFrom(event.target.value)}>
+              {choices.map((item) => <option key={item} value={item}>{item}</option>)}
+            </select>
+          </label>
+        )}
+        <label className="block text-sm">
+          {action.startsWith("rename") ? "שם חדש" : action === "add-column" ? "שם העמודה" : "שם השורה"}
+          <input className="mt-1 h-10 w-full rounded-lg border border-slate-200 px-3" value={name} onChange={(event) => setName(event.target.value)} />
+        </label>
+        {confirm && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{confirm}</p>}
+        {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose}>סגור</Button>
+          {confirm ? (
+            <Button type="button" disabled={busy} onClick={() => void submit(true)}>אישור שינוי השם</Button>
+          ) : (
+            <Button type="button" disabled={busy || !name.trim()} onClick={() => void submit(false)}>שמור</Button>
+          )}
+        </div>
       </div>
     </Modal>
   );
