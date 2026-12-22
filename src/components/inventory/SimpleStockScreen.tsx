@@ -345,7 +345,7 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
               setError(null);
               setScanned(found);
             } : undefined} />
-            <Link href="/inventory" className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">
+            <Link href="/inventory/lab" className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">
               חזרה למלאי
             </Link>
           </div>

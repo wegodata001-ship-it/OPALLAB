@@ -327,7 +327,7 @@ export function BmmaCatalogScreen() {
         actions={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <StockButtons type="BMMA" />
-            <Link href="/inventory" className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">
+            <Link href="/inventory/lab" className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">
               חזרה למלאי
             </Link>
           </div>

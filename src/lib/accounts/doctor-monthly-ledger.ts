@@ -19,9 +19,17 @@ export type MonthlyLedgerRow = {
   entries: Payment[];
 };
 
-function monthKey(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+const MONTH_PARTS = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jerusalem", year: "numeric", month: "2-digit" });
+
+/** YYYY-MM in lab time, so the browser view and server-rendered PDFs group identically. */
+export function ledgerMonthKey(d: Date | string): string {
+  const parts = MONTH_PARTS.formatToParts(new Date(d));
+  const year = parts.find((part) => part.type === "year")?.value ?? "0000";
+  const month = parts.find((part) => part.type === "month")?.value ?? "01";
+  return `${year}-${month}`;
 }
+
+const monthKey = ledgerMonthKey;
 
 /**
  * Group a doctor's ledger by calendar month (newest first). Closing balances are derived

@@ -325,6 +325,8 @@ model User {
   inventoryScanCodesCreated InventoryScanCode[] @relation("InventoryScanCodeCreatedBy")
   inventoryScanCodesUpdated InventoryScanCode[] @relation("InventoryScanCodeUpdatedBy")
   employeePayments   Payment[]            @relation("EmployeePayments")
+  doctorStockItemsCreated DoctorStockItem[] @relation("DoctorStockItemCreatedBy")
+  doctorStockMovements    DoctorStockMovement[] @relation("DoctorStockMovementBy")
   auditLogs          AuditLog[]
 
   @@index([role, isActive])
@@ -379,9 +381,61 @@ model Doctor {
   billingDocuments OrderBillingDocument[]
   calendarEvents CalendarEvent[]
   prices   DoctorPrice[]
+  stockItems     DoctorStockItem[]
+  stockMovements DoctorStockMovement[]
 
   @@index([name])
   @@index([paymentStatus])
+}
+
+enum DoctorStockAction {
+  ASSIGN
+  IN
+  OUT
+  SET
+}
+
+/// A doctor's own balance of one shared catalog leaf. Lab stock stays on the catalog row itself.
+model DoctorStockItem {
+  id          String              @id @default(cuid())
+  doctorId    String
+  module      InventoryModuleType
+  /// Catalog leaf id in the table that matches `module` (e.g. ZirconiaHeight.id).
+  itemId      String
+  quantity    Int                 @default(0)
+  minQuantity Int?
+  createdById String
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  doctor    Doctor                @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  createdBy User                  @relation("DoctorStockItemCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  movements DoctorStockMovement[]
+
+  @@unique([doctorId, module, itemId])
+  @@unique([id, doctorId])
+  @@index([doctorId, module])
+}
+
+model DoctorStockMovement {
+  id             String            @id @default(cuid())
+  stockItemId    String
+  doctorId       String
+  action         DoctorStockAction
+  quantityBefore Int
+  quantityChange Int
+  quantityAfter  Int
+  reason         String            @default("")
+  performedBy    String
+  createdAt      DateTime          @default(now())
+
+  /// Composite key: a movement can only point at a stock row of the same doctor.
+  stockItem DoctorStockItem @relation(fields: [stockItemId, doctorId], references: [id, doctorId], onDelete: Restrict)
+  doctor    Doctor          @relation(fields: [doctorId], references: [id], onDelete: Restrict)
+  performer User            @relation("DoctorStockMovementBy", fields: [performedBy], references: [id], onDelete: Restrict)
+
+  @@index([stockItemId, createdAt])
+  @@index([doctorId, createdAt])
 }
 
 model Courier {
