@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { InventoryModule, StockButtons, queueInventoryScan, useInventoryView, useScopedHref } from "@/components/inventory/InventoryStockTools";
+import { useInventoryRefresh } from "@/components/inventory/InventoryScope";
 import { BarcodeScanBox, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { barcodeMarkup } from "@/lib/inventory/barcode-svg";
 import { inventoryFetch } from "@/lib/inventory/inventory-scope";
@@ -143,6 +144,10 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
       cancelled = true;
     };
   }, [apply, kind]);
+
+  useInventoryRefresh(() => {
+    void requestStock({ method: "GET", kind }).then(apply).catch((err: unknown) => setError(err instanceof Error ? err.message : "שגיאה בטעינה"));
+  });
 
   const visible = useMemo(() => {
     const term = query.trim().toLocaleLowerCase("he");

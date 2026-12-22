@@ -11,9 +11,10 @@ interface ModalProps {
   className?: string;
   /** Stack above drawers (default z-50). */
   overlayClassName?: string;
+  footer?: React.ReactNode;
 }
 
-export function Modal({ open, onClose, title, children, className, overlayClassName }: ModalProps) {
+export function Modal({ open, onClose, title, children, className, overlayClassName, footer }: ModalProps) {
   if (!open) return null;
   return (
     <div className={cn("fixed inset-0 z-50 flex items-center justify-center p-4", overlayClassName)}>
@@ -24,6 +25,7 @@ export function Modal({ open, onClose, title, children, className, overlayClassN
           <button onClick={onClose} className="p-1 rounded-lg hover:bg-slate-100"><X className="h-5 w-5" /></button>
         </div>
         <div className="overflow-y-auto p-5">{children}</div>
+        {footer ? <div className="border-t bg-white px-5 py-3">{footer}</div> : null}
       </div>
     </div>
   );

@@ -76,103 +76,15 @@ function parseTarget(targetId: string | null) {
   return { modelId, variantId: variantId || null };
 }
 
-type Resolved = { itemId: string | null; current: number | null };
+type CatalogLeaf = { itemId: string; lab: number | null };
 
-async function ownerCurrent(owner: InventoryOwner | null, module: InventoryModuleType, itemId: string, lab: number | null) {
-  if (!owner) return lab;
-  const stock = await loadOwnerQuantities(owner.doctorId, module);
-  return stock.get(itemId)?.quantity ?? emptyOf(module);
+function leafKey(row: string, column: string) {
+  return `${norm(row)}\u0000${norm(column)}`;
 }
 
-async function resolveTemplateCell(
-  table: FillTableTemplate,
-  row: string,
-  column: string,
-  targetId: string | null,
-  owner: InventoryOwner | null,
-): Promise<Resolved> {
-  const missing = { itemId: null, current: null };
-
-  if (table.id === "SURCAM" || table.id === "MIS") {
-    const height = await findImplantHeight(table.id, row, column);
-    if (!height) return missing;
-    return { itemId: height.id, current: await ownerCurrent(owner, "IMPLANTS", height.id, height.quantity) };
-  }
-
-  if (table.id === "ZIR") {
-    const target = parseTarget(targetId);
-    if (!target) return missing;
-    const height = await prisma.zirconiaHeight.findFirst({
-      where: {
-        archivedAt: null,
-        label: column,
-        modelId: target.modelId,
-        color: { archivedAt: null, name: { equals: row, mode: "insensitive" }, modelId: target.modelId, variantId: target.variantId },
-      },
-    });
-    if (!height) return missing;
-    return { itemId: height.id, current: await ownerCurrent(owner, "ZIRCONIA", height.id, height.quantity) };
-  }
-
-  if (table.id === "EMAX" || table.id === "PMMA") {
-    const height = await prisma.bmmaHeight.findFirst({
-      where: {
-        archivedAt: null,
-        label: column,
-        color: { archivedAt: null, name: row, model: { archivedAt: null, name: table.id } },
-      },
-    });
-    if (!height) return missing;
-    return { itemId: height.id, current: await ownerCurrent(owner, "BMMA", height.id, height.quantity) };
-  }
-
-  if (table.id === "TI-BLANK") {
-    const size = await findTitaniumBlank(row);
-    if (!size) return missing;
-    return { itemId: size.id, current: await ownerCurrent(owner, "TITANIUM", size.id, size.quantity) };
-  }
-
-  if (table.id === "TIT") {
-    const size = await findTitaniumGradeSize(row, column);
-    if (!size) return missing;
-    return { itemId: size.id, current: await ownerCurrent(owner, "TITANIUM", size.id, size.quantity) };
-  }
-
-  if (table.id === "PARTS") {
-    const part = await prisma.doctorPart.findFirst({ where: { archivedAt: null, code: { equals: row, mode: "insensitive" } } });
-    if (!part) return missing;
-    return { itemId: part.id, current: await ownerCurrent(owner, "DOCTOR_PARTS", part.id, part.quantity) };
-  }
-
-  return missing;
-}
-
-async function findImplantHeight(tableId: "SURCAM" | "MIS", row: string, column: string) {
-  const brands = await prisma.implantBrand.findMany({
-    where: { archivedAt: null },
-    include: { models: { where: { archivedAt: null }, include: { types: { where: { archivedAt: null }, include: { heights: { where: { archivedAt: null } } } } } } },
-  });
-  const brand = brands.find((item) => sameName(item.name, tableId))
-    ?? brands.find((item) => item.models.some((model) => sameName(model.name, tableId)));
-  if (!brand) return null;
-  const model = brand.models.find((item) => sameName(item.name, tableId));
-  if (!model) return null;
-  const type = model.types.find((item) => sameName(item.name, row));
-  if (!type) return null;
-  return type.heights.find((item) => sameName(item.label, column)) ?? null;
-}
-
-async function findTitaniumBlank(code: string) {
-  const models = await prisma.titaniumModel.findMany({
-    where: { archivedAt: null },
-    include: { radii: { where: { archivedAt: null }, include: { sizes: { where: { archivedAt: null } } } } },
-  });
-  const model = models.find((item) => ["blank", "ti blank", "ti blnak"].includes(norm(item.name)));
-  if (!model) return null;
-  const byLabel = model.radii.flatMap((radius) => radius.sizes.filter((size) => sameName(size.label, code)));
-  const matches = byLabel.length > 0 ? byLabel : model.radii.flatMap((radius) => (sameName(radius.name, code) ? radius.sizes : []));
-  if (matches.length > 1) throw new AppError("CONFLICT", `הקוד ${code} מופיע יותר מפעם אחת בטיטניום`, 409);
-  return matches[0] ?? null;
+function remember(index: Map<string, CatalogLeaf>, row: string, column: string, leaf: CatalogLeaf) {
+  const key = leafKey(row, column);
+  if (!index.has(key)) index.set(key, leaf);
 }
 
 function gradeModelName(grade: string, names: string[]) {
@@ -182,17 +94,85 @@ function gradeModelName(grade: string, names: string[]) {
   return hits[0] ?? null;
 }
 
-async function findTitaniumGradeSize(grade: string, sizeLabel: string) {
-  const models = await prisma.titaniumModel.findMany({
-    where: { archivedAt: null },
-    include: { radii: { where: { archivedAt: null }, include: { sizes: { where: { archivedAt: null } } } } },
-  });
-  const modelName = gradeModelName(grade, models.map((item) => item.name));
-  const model = models.find((item) => item.name === modelName);
-  if (!model) return null;
-  const matches = model.radii.flatMap((radius) => radius.sizes.filter((size) => sameName(size.label, sizeLabel)));
-  if (matches.length > 1) throw new AppError("CONFLICT", `המידה ${sizeLabel} מופיעה יותר מפעם אחת בדגם ${model.name}`, 409);
-  return matches[0] ?? null;
+/** One catalog read per table, instead of a database lookup for every cell. */
+async function loadTemplateIndex(table: FillTableTemplate, targetId: string | null): Promise<Map<string, CatalogLeaf>> {
+  const index = new Map<string, CatalogLeaf>();
+
+  if (table.id === "SURCAM" || table.id === "MIS") {
+    const brands = await prisma.implantBrand.findMany({
+      where: { archivedAt: null },
+      include: { models: { where: { archivedAt: null }, include: { types: { where: { archivedAt: null }, include: { heights: { where: { archivedAt: null } } } } } } },
+    });
+    const brand = brands.find((item) => sameName(item.name, table.id))
+      ?? brands.find((item) => item.models.some((model) => sameName(model.name, table.id)));
+    const model = brand?.models.find((item) => sameName(item.name, table.id));
+    for (const type of model?.types ?? []) {
+      for (const height of type.heights) remember(index, type.name, height.label, { itemId: height.id, lab: height.quantity });
+    }
+    return index;
+  }
+
+  if (table.id === "ZIR") {
+    const target = parseTarget(targetId);
+    if (!target) return index;
+    const heights = await prisma.zirconiaHeight.findMany({
+      where: {
+        archivedAt: null,
+        modelId: target.modelId,
+        color: { archivedAt: null, modelId: target.modelId, variantId: target.variantId },
+      },
+      select: { id: true, label: true, quantity: true, color: { select: { name: true } } },
+    });
+    for (const height of heights) {
+      if (!height.color) continue;
+      remember(index, height.color.name, height.label, { itemId: height.id, lab: height.quantity });
+    }
+    return index;
+  }
+
+  if (table.id === "EMAX" || table.id === "PMMA") {
+    const heights = await prisma.bmmaHeight.findMany({
+      where: { archivedAt: null, color: { archivedAt: null, model: { archivedAt: null, name: table.id } } },
+      select: { id: true, label: true, quantity: true, color: { select: { name: true } } },
+    });
+    for (const height of heights) remember(index, height.color.name, height.label, { itemId: height.id, lab: height.quantity });
+    return index;
+  }
+
+  if (table.id === "TI-BLANK" || table.id === "TIT") {
+    const models = await prisma.titaniumModel.findMany({
+      where: { archivedAt: null },
+      include: { radii: { where: { archivedAt: null }, include: { sizes: { where: { archivedAt: null } } } } },
+    });
+    if (table.id === "TI-BLANK") {
+      const model = models.find((item) => ["blank", "ti blank", "ti blnak"].includes(norm(item.name)));
+      for (const code of table.rows) {
+        const byLabel = model?.radii.flatMap((radius) => radius.sizes.filter((size) => sameName(size.label, code))) ?? [];
+        const matches = byLabel.length > 0 ? byLabel : (model?.radii.flatMap((radius) => (sameName(radius.name, code) ? radius.sizes : [])) ?? []);
+        if (matches.length > 1) throw new AppError("CONFLICT", `הקוד ${code} מופיע יותר מפעם אחת בטיטניום`, 409);
+        if (matches[0]) remember(index, code, "כמות", { itemId: matches[0].id, lab: matches[0].quantity });
+      }
+      return index;
+    }
+    for (const grade of table.rows) {
+      const modelName = gradeModelName(grade, models.map((item) => item.name));
+      const model = models.find((item) => item.name === modelName);
+      if (!model) continue;
+      for (const sizeLabel of table.columns) {
+        const matches = model.radii.flatMap((radius) => radius.sizes.filter((size) => sameName(size.label, sizeLabel)));
+        if (matches.length > 1) throw new AppError("CONFLICT", `המידה ${sizeLabel} מופיעה יותר מפעם אחת בדגם ${model.name}`, 409);
+        if (matches[0]) remember(index, grade, sizeLabel, { itemId: matches[0].id, lab: matches[0].quantity });
+      }
+    }
+    return index;
+  }
+
+  if (table.id === "PARTS") {
+    const parts = await prisma.doctorPart.findMany({ where: { archivedAt: null }, select: { id: true, code: true, quantity: true } });
+    for (const part of parts) remember(index, part.code, "כמות", { itemId: part.id, lab: part.quantity });
+  }
+
+  return index;
 }
 
 async function genericGrid(module: InventoryModuleType, owner: InventoryOwner | null): Promise<FillGrid> {
@@ -245,12 +225,18 @@ export async function loadFillGrid(input: {
 
   const cells: FillCell[] = [];
   const columns = table.kind === "list" ? ["כמות"] : table.columns;
+  const ready = !(table.pick && !targetId);
+  const [index, stock] = ready
+    ? await Promise.all([
+      loadTemplateIndex(table, targetId),
+      input.owner ? loadOwnerQuantities(input.owner.doctorId, input.module) : Promise.resolve(null),
+    ])
+    : [new Map<string, CatalogLeaf>(), null];
   for (const row of table.rows) {
     for (const column of columns) {
-      const resolved = table.pick && !targetId
-        ? { itemId: null, current: null }
-        : await resolveTemplateCell(table, row, table.kind === "list" ? row : column, targetId, input.owner);
-      cells.push({ key: cellKey(row, column), row, column, itemId: resolved.itemId, current: resolved.current });
+      const leaf = ready ? index.get(leafKey(row, table.kind === "list" ? row : column)) : undefined;
+      const current = !leaf ? null : stock ? (stock.get(leaf.itemId)?.quantity ?? emptyOf(input.module)) : leaf.lab;
+      cells.push({ key: cellKey(row, column), row, column, itemId: leaf?.itemId ?? null, current });
     }
   }
   return {
@@ -631,5 +617,6 @@ export async function saveFillTable(input: {
     entityId: input.owner?.doctorId ?? input.module,
     details: { module: input.module, tableId: grid.tableId, doctorId: input.owner?.doctorId ?? null, changed: saved.length },
   });
-  return { changed: saved.length, changes };
+  const gridAfter = await loadFillGrid(input);
+  return { changed: saved.length, changes, grid: gridAfter };
 }

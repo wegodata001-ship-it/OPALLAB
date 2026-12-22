@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { InventoryModule, StockButtons, useInventoryView } from "@/components/inventory/InventoryStockTools";
+import { useInventoryRefresh } from "@/components/inventory/InventoryScope";
 import { BarcodeScanBox, MediaFace } from "@/components/inventory/InventoryMedia";
 import { DRILL_CATALOG_ID } from "@/lib/inventory/inventory-media-shared";
 import { inventoryFetch } from "@/lib/inventory/inventory-scope";
@@ -120,6 +121,10 @@ export function DrillsScreen() {
     })();
     return () => { cancelled = true; };
   }, [apply]);
+
+  useInventoryRefresh(() => {
+    void requestDrills().then(apply).catch((err: unknown) => setError(err instanceof Error ? err.message : "שגיאה בטעינה"));
+  });
 
   const activeMachines = machines.filter((machine) => machine.active);
   const machine = activeMachines.find((item) => item.id === machineId) ?? activeMachines[0] ?? null;

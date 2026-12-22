@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { InventoryModule, StockButtons } from "@/components/inventory/InventoryStockTools";
+import { useInventoryRefresh } from "@/components/inventory/InventoryScope";
 import { MediaFace } from "@/components/inventory/InventoryMedia";
 import type { ZirconiaColorNode, ZirconiaHeightNode, ZirconiaMovementRow, ZirconiaStockModel } from "@/lib/inventory/zirconia-stock";
 import { inventoryFetch } from "@/lib/inventory/inventory-scope";
@@ -218,6 +219,10 @@ export function ZirconiaCatalogScreen() {
     })();
     return () => { cancelled = true; };
   }, [applyCatalog]);
+
+  useInventoryRefresh(() => {
+    void requestCatalog({ method: "GET" }).then(applyCatalog).catch((err: unknown) => setError(err instanceof Error ? err.message : "שגיאה בטעינה"));
+  });
 
   const model = models.find((item) => item.id === modelId) ?? null;
   const variant = model?.variants.find((item) => item.id === scope) ?? null;

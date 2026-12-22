@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Stethoscope } from "lucide-react";
-import { inventoryScopeFromPath, scopedInventoryHref, type InventoryScope } from "@/lib/inventory/inventory-scope";
+import { INVENTORY_CHANGED_EVENT, inventoryScopeFromPath, scopedInventoryHref, type InventoryScope } from "@/lib/inventory/inventory-scope";
 
 /** Whose stock the current inventory page shows (lab, a doctor as staff see it, or the portal doctor). */
 export function useInventoryScope(): InventoryScope {
@@ -14,6 +14,15 @@ export function useInventoryScope(): InventoryScope {
 /** A lab link inside a shared screen, kept inside the current scope. */
 export function useScopedHref(href: string) {
   return scopedInventoryHref(href, useInventoryScope());
+}
+
+/** Reloads a screen after a fill-table save or another inventory write on this page. */
+export function useInventoryRefresh(reload: () => void) {
+  useEffect(() => {
+    const onChange = () => reload();
+    window.addEventListener(INVENTORY_CHANGED_EVENT, onChange);
+    return () => window.removeEventListener(INVENTORY_CHANGED_EVENT, onChange);
+  }, [reload]);
 }
 
 /** Marks a shared screen as one doctor's stock, so it is never mistaken for the lab. */

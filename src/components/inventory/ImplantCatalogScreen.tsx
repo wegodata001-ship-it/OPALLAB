@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronDown, ChevronUp, Loader2, Minus, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { Header } from "@/components/layout/sidebar";
 import { InventoryModule, StockButtons, useScopedHref } from "@/components/inventory/InventoryStockTools";
+import { useInventoryRefresh } from "@/components/inventory/InventoryScope";
 import { BarcodeScanBox, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { barcodeMarkup } from "@/lib/inventory/barcode-svg";
 import { Button } from "@/components/ui/button";
@@ -185,6 +186,10 @@ export function ImplantCatalogScreen() {
     })();
     return () => { cancelled = true; };
   }, [apply]);
+
+  useInventoryRefresh(() => {
+    void requestCatalog({ method: "GET" }).then(apply).catch((err: unknown) => setError(err instanceof Error ? err.message : "שגיאה בטעינה"));
+  });
 
   const barcodeHeightIds = useMemo(() => {
     const term = query.trim().toLocaleLowerCase("he");

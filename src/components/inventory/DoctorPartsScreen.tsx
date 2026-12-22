@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { InventoryModule, StockButtons, queueInventoryScan, useInventoryView, useScopedHref } from "@/components/inventory/InventoryStockTools";
+import { useInventoryRefresh } from "@/components/inventory/InventoryScope";
 import { BarcodeScanBox, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { barcodeMarkup } from "@/lib/inventory/barcode-svg";
 import { cn } from "@/lib/utils";
@@ -124,6 +125,15 @@ export function DoctorPartsScreen() {
       cancelled = true;
     };
   }, [from, to]);
+
+  useInventoryRefresh(() => {
+    void requestParts({ query: `?from=${from}&to=${to}T23:59:59` }).then((data) => {
+      setParts(data.parts ?? []);
+      setSummary(data.summary ?? null);
+      setCanEdit(Boolean(data.canEdit));
+      setCanAdjust(Boolean(data.canAdjust ?? data.canEdit));
+    }).catch((err: unknown) => setError(err instanceof Error ? err.message : "שגיאה בטעינה"));
+  });
 
   const visible = useMemo(() => {
     const term = query.trim().toLocaleLowerCase("he");
