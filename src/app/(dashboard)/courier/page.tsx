@@ -13,7 +13,7 @@ type CourierShipment = {
   orderSerial: string;
   shippedAt: string | null;
   deliveredAt: string | null;
-  status: "IN_TRANSIT" | "ARRIVED" | "DELIVERED";
+  status: "IN_TRANSIT" | "ARRIVED" | "PENDING_APPROVAL" | "DELIVERED";
   destination: { doctorName: string | null; clinic: string | null; address: string | null; phone: string | null };
   notes: string | null;
   arrivedAt: string | null;
@@ -25,7 +25,8 @@ type CourierShipment = {
 const STATUS_LABEL: Record<CourierShipment["status"], string> = {
   IN_TRANSIT: "בדרך",
   ARRIVED: "הגעתי ליעד · ממתין לאישור מסירה",
-  DELIVERED: "נמסר",
+  PENDING_APPROVAL: "נמסר · ממתין לאישור מנהל",
+  DELIVERED: "נמסר · אושר",
 };
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -95,6 +96,7 @@ function ShipmentCard({ shipment, onArrived }: { shipment: CourierShipment; onAr
             "rounded-full px-2.5 py-1 text-xs font-semibold",
             shipment.status === "IN_TRANSIT" && "bg-amber-100 text-amber-800",
             shipment.status === "ARRIVED" && "bg-sky-100 text-sky-800",
+            shipment.status === "PENDING_APPROVAL" && "bg-orange-100 text-orange-800",
             shipment.status === "DELIVERED" && "bg-emerald-100 text-emerald-800",
           )}
         >
@@ -135,7 +137,7 @@ function ShipmentCard({ shipment, onArrived }: { shipment: CourierShipment; onAr
           </span>
         </div>
       )}
-      {shipment.status === "DELIVERED" && shipment.deliveredAt && (
+      {shipment.deliveredAt && (
         <div className="mt-2 flex items-center gap-3 rounded-xl bg-emerald-50 p-2 text-sm text-emerald-900">
           {shipment.deliveryPhotoUrl && (
             // eslint-disable-next-line @next/next/no-img-element
@@ -244,8 +246,8 @@ export default function CourierPage() {
     void apply(fetchCourierShipments());
   }, [apply]);
 
-  const open = shipments.filter((s) => s.status !== "DELIVERED");
-  const done = shipments.filter((s) => s.status === "DELIVERED");
+  const open = shipments.filter((s) => !s.deliveredAt);
+  const done = shipments.filter((s) => Boolean(s.deliveredAt));
 
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col px-4 py-6">

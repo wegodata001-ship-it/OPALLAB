@@ -4,7 +4,8 @@ import {
   parseFinanceAmount,
   summarizeFinance,
 } from "./finance-shared";
-import { canAccessFinance, canAccessModule, canManageFinanceSettings } from "@/lib/permissions";
+import { resolveBillingPayment, ledgerPaymentMethod, UNPAID_METHOD } from "@/lib/finance/billing-shared";
+import { canAccessFinance, canAccessModule, canApproveDeliveries, canManageBillingDocuments, canManageFinanceSettings } from "@/lib/permissions";
 import { shipmentDeliveryState } from "@/lib/shipping/delivery-state";
 import type { UserRole } from "@/lib/types";
 
@@ -76,7 +77,27 @@ assert(canManageFinanceSettings(u(["ADMIN"])) && !canManageFinanceSettings(u(["S
 // ---- Delivery state: arrival never becomes delivery on its own ----
 assert(shipmentDeliveryState({ arrivedAt: null, deliveredAt: null, orderStatus: "SHIPPED" }) === "IN_TRANSIT", "in transit");
 assert(shipmentDeliveryState({ arrivedAt: new Date(), deliveredAt: null, orderStatus: "SHIPPED" }) === "ARRIVED", "arrived only");
+assert(shipmentDeliveryState({ arrivedAt: new Date(), deliveredAt: new Date(), orderStatus: "SHIPPED" }) === "PENDING_APPROVAL", "courier delivered -> awaiting manager");
+assert(shipmentDeliveryState({ arrivedAt: new Date(), deliveredAt: new Date(), deliveryApprovedAt: new Date(), orderStatus: "DELIVERED" }) === "DELIVERED", "manager approved");
 assert(shipmentDeliveryState({ arrivedAt: new Date(), deliveredAt: new Date(), orderStatus: "DELIVERED" }) === "DELIVERED", "delivered");
+
+// delivery approval / billing permissions
+assert(canApproveDeliveries(u(["ADMIN"])) && canApproveDeliveries(u(["OWNER"])), "admin/owner approve deliveries");
+for (const r of ["SECRETARY", "PACKAGING", "COURIER", "DOCTOR", "DESIGNER"] as UserRole[]) {
+  assert(!canApproveDeliveries(u([r], true)), `${r} cannot approve deliveries`);
+  assert(!canManageBillingDocuments(u([r], true)), `${r} cannot manage billing documents`);
+}
+
+// billing financial meaning
+const inv = resolveBillingPayment({ documentType: "TAX_INVOICE", paymentChoice: "CASH", paymentReceivedConfirmed: true });
+assert(inv.paymentStatus === "AWAITING_PAYMENT" && !inv.createsLedgerReceipt, "tax invoice is never a receipt");
+const unconfirmed = resolveBillingPayment({ documentType: "TAX_INVOICE_RECEIPT", paymentChoice: "TRANSFER", paymentReceivedConfirmed: false });
+assert(unconfirmed.paymentStatus === "AWAITING_PAYMENT" && !unconfirmed.createsLedgerReceipt, "receipt needs confirmation");
+const unpaid = resolveBillingPayment({ documentType: "TAX_INVOICE_RECEIPT", paymentChoice: UNPAID_METHOD, paymentReceivedConfirmed: true });
+assert(unpaid.paymentStatus === "AWAITING_PAYMENT" && unpaid.paymentMethod === null, "unpaid choice stays awaiting");
+const paid = resolveBillingPayment({ documentType: "TAX_INVOICE_RECEIPT", paymentChoice: "CREDIT_CARD", paymentReceivedConfirmed: true });
+assert(paid.paymentStatus === "PAID" && paid.createsLedgerReceipt && paid.paymentMethod === "CREDIT_CARD", "confirmed receipt");
+assert(ledgerPaymentMethod("OTHER") === null && ledgerPaymentMethod("CHECK") === "CHECK", "ledger method mapping");
 assert(shipmentDeliveryState({ arrivedAt: null, deliveredAt: null, orderStatus: "DELIVERED" }) === "DELIVERED", "legacy DELIVERED order");
 
 console.log("finance.selftest: ALL PASSED");

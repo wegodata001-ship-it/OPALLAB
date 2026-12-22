@@ -30,15 +30,18 @@ function DoctorDeliveryState({ order }: { order: OrderWithRelations }) {
   const state = shipmentDeliveryState({
     arrivedAt: order.shipment?.arrivedAt,
     deliveredAt: order.shipment?.deliveredAt,
+    deliveryApprovedAt: order.shipment?.deliveryApprovedAt,
     orderStatus: order.status,
   });
   if (state === "IN_TRANSIT") return <StatusBadge status={order.status} />;
-  const when = state === "DELIVERED" ? order.shipment?.deliveredAt : order.shipment?.arrivedAt;
+  const when = state === "ARRIVED" ? order.shipment?.arrivedAt : order.shipment?.deliveredAt;
   return (
     <span
       className={cn(
         "rounded-full px-2.5 py-0.5 text-xs font-semibold",
-        state === "DELIVERED" ? "bg-emerald-100 text-emerald-800" : "bg-sky-100 text-sky-800",
+        state === "DELIVERED" && "bg-emerald-100 text-emerald-800",
+        state === "PENDING_APPROVAL" && "bg-amber-100 text-amber-800",
+        state === "ARRIVED" && "bg-sky-100 text-sky-800",
       )}
     >
       {SHIPMENT_DELIVERY_STATE_LABELS[state]}

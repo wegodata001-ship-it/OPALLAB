@@ -84,6 +84,7 @@ export default function ShippingPage() {
   } = useApp();
   const [tab, setTab] = useState<"ship" | "archive" | "delivered">("ship");
   const deliveredTabCount = shipments.filter((s) => s.deliveredAt).length;
+  const pendingApprovalCount = shipments.filter((s) => s.deliveredAt && !s.deliveryApprovedAt).length;
   const [selectedId, setSelectedId] = useState("");
   const [courierId, setCourierId] = useState("");
   const [previewNote, setPreviewNote] = useState("");
@@ -579,6 +580,9 @@ export default function ShippingPage() {
         >
           <PackageCheck className="h-4 w-4" />
           משלוחים שנמסרו ({deliveredTabCount})
+          {pendingApprovalCount > 0 && (
+            <span className="rounded-full bg-orange-500 px-1.5 text-xs text-white">{pendingApprovalCount} לאישור</span>
+          )}
         </button>
       </div>
 
@@ -590,7 +594,7 @@ export default function ShippingPage() {
       )}
 
       {tab === "delivered" ? (
-        <DeliveredShipments shipments={shipments} orders={orders} couriers={couriers} />
+        <DeliveredShipments shipments={shipments} orders={orders} couriers={couriers} onChanged={() => void refreshQuiet()} />
       ) : tab === "ship" ? (
         <div className="grid lg:grid-cols-2 gap-6">
           <Card>
