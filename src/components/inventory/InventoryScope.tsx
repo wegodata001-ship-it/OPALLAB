@@ -34,7 +34,7 @@ export function InventoryOwnerBar({ scope }: { scope: Exclude<InventoryScope, { 
   const note = scope.kind === "portal"
     ? "המלאי שלך במעבדה. צפייה בלבד; לעדכון כמויות פנו למעבדה."
     : owner?.canAdjust
-      ? "אותו קטלוג של המעבדה, עם הכמויות של הרופא בלבד. עדכון כמות כאן אינו משנה את מלאי המעבדה. הוספה ועריכה של מוצרים נעשות במלאי המעבדה."
+      ? "אותו קטלוג של המעבדה, עם הכמויות של הרופא בלבד. הוספת מוצר מעדכנת כמות רק במלאי הזה, ואינה משנה את מלאי המעבדה או מלאי רופא אחר."
       : "אותו קטלוג של המעבדה, עם הכמויות של הרופא בלבד. צפייה בלבד.";
   return (
     <div className="mb-4 flex flex-wrap items-center gap-3 rounded-2xl border border-opal-gold/40 bg-amber-50/60 px-4 py-3 text-sm" role="note" aria-label="מלאי רופא">

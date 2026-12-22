@@ -1,6 +1,6 @@
 import type { InventoryModuleType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
+import { ownerMinimum, ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 
 export type CountableItem = {
   id: string;
@@ -11,6 +11,7 @@ export type CountableItem = {
   sizeName: string;
   barcode: string;
   quantity: number | null;
+  minQuantity: number | null;
   updatedAt?: string;
 };
 
@@ -39,6 +40,7 @@ async function listCountableItemsRaw(type: InventoryModuleType): Promise<Countab
         sizeName: row.label,
         barcode: "",
         quantity: row.quantity,
+        minQuantity: row.minQuantity,
       }))
       .sort(byLabel);
   }
@@ -58,6 +60,7 @@ async function listCountableItemsRaw(type: InventoryModuleType): Promise<Countab
         sizeName: row.label,
         barcode: "",
         quantity: row.quantity,
+        minQuantity: null,
       }))
       .sort(byLabel);
   }
@@ -77,6 +80,7 @@ async function listCountableItemsRaw(type: InventoryModuleType): Promise<Countab
         sizeName: row.label,
         barcode: "",
         quantity: row.quantity,
+        minQuantity: row.minQuantity,
       }))
       .sort(byLabel);
   }
@@ -96,6 +100,7 @@ async function listCountableItemsRaw(type: InventoryModuleType): Promise<Countab
         sizeName: row.label,
         barcode: "",
         quantity: row.quantity,
+        minQuantity: null,
         updatedAt: row.updatedAt.toISOString(),
       }))
       .sort(byLabel);
@@ -116,6 +121,7 @@ async function listCountableItemsRaw(type: InventoryModuleType): Promise<Countab
         sizeName: row.label,
         barcode: "",
         quantity: row.quantity,
+        minQuantity: row.minQuantity,
       }))
       .sort(byLabel);
   }
@@ -134,6 +140,7 @@ async function listCountableItemsRaw(type: InventoryModuleType): Promise<Countab
       sizeName: "",
       barcode: "",
       quantity: row.quantity,
+      minQuantity: null,
     }));
   }
 
@@ -150,22 +157,34 @@ async function listCountableItemsRaw(type: InventoryModuleType): Promise<Countab
     sizeName: "",
     barcode: "",
     quantity: row.quantity,
+    minQuantity: null,
   }));
 }
 
 const NULLABLE_QUANTITY = new Set<InventoryModuleType>(["ZIRCONIA", "TITANIUM", "DRILLS"]);
 
 export async function listCountableItems(type: InventoryModuleType, stock?: OwnerQuantities): Promise<CountableItem[]> {
-  const items = await listCountableItemsRaw(type);
-  const codes = await prisma.inventoryScanCode.findMany({
-    where: { module: type },
-    select: { entityId: true, code: true },
-  });
+  const [items, codes, thresholds] = await Promise.all([
+    listCountableItemsRaw(type),
+    prisma.inventoryScanCode.findMany({
+      where: { module: type },
+      select: { entityId: true, code: true },
+    }),
+    prisma.inventoryStockThreshold.findMany({
+      where: { inventoryType: type },
+      select: { itemId: true, minQuantity: true },
+    }),
+  ]);
   const byId = new Map(codes.map((row) => [row.entityId, row.code]));
+  const mins = new Map(thresholds.map((row) => [row.itemId, row.minQuantity]));
   const empty = NULLABLE_QUANTITY.has(type) ? null : 0;
-  return items.map((item) => ({
-    ...item,
-    barcode: byId.get(item.id) || item.barcode,
-    ...(stock ? { quantity: ownerQuantity(stock, item.id, item.quantity, empty), updatedAt: stock.get(item.id)?.updatedAt } : {}),
-  }));
+  return items.map((item) => {
+    const labMin = item.minQuantity ?? mins.get(item.id) ?? null;
+    return {
+      ...item,
+      barcode: byId.get(item.id) || item.barcode,
+      minQuantity: stock ? ownerMinimum(stock, item.id, labMin, null) : labMin,
+      ...(stock ? { quantity: ownerQuantity(stock, item.id, item.quantity, empty), updatedAt: stock.get(item.id)?.updatedAt } : {}),
+    };
+  });
 }

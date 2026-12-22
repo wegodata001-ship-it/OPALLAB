@@ -31,9 +31,7 @@ export function InventoryFillTableButton({ type }: { type: InventoryModuleType }
   if (scope.kind === "portal") return null;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className="rounded-lg border border-opal-gold bg-white px-2 py-1.5 text-xs font-medium text-slate-800">
-        מילוי מלאי בטבלה
-      </button>
+      <Button type="button" variant="outline" onClick={() => setOpen(true)}>מילוי מלאי בטבלה</Button>
       {open && <FillDialog type={type} onClose={() => setOpen(false)} />}
     </>
   );
@@ -161,7 +159,8 @@ function FillDialog({ type, onClose }: { type: InventoryModuleType; onClose: () 
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         {saved && <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">{saved}</p>}
         {!canSave && grid && <p className="text-sm text-slate-600">צפייה בלבד. שמירת מלאי זמינה למנהל.</p>}
-        {grid && (!grid.targets.length || grid.targetId) && (
+        {grid && grid.targets.length > 0 && !grid.targetId && <p className="text-sm text-slate-600">בחרו דגם כדי להציג את טבלת הכמויות.</p>}
+        {grid && (!grid.targets.length || grid.targetId) && grid.rows.length > 0 && grid.columns.length > 0 && (
           <div className="max-h-[55vh] overflow-auto rounded-xl border border-slate-200">
             <table className="min-w-full border-collapse text-sm">
               <thead className="sticky top-0 bg-slate-50">
