@@ -28,9 +28,6 @@ const orderSelect = {
   id: true,
   serialNumber: true,
   selectedTeeth: true,
-  workTypes: true,
-  description: true,
-  notes: true,
   doctor: { select: { name: true, clinic: true, address: true } },
   patient: { select: { name: true } },
 } as const;
@@ -123,9 +120,6 @@ export async function POST(request: Request) {
 function toOrderInput(order: {
   serialNumber: string;
   selectedTeeth: (string | number)[];
-  workTypes: string[];
-  description: string | null;
-  notes: string | null;
   doctor: { name: string; clinic: string | null; address: string | null } | null;
   patient: { name: string } | null;
 }): DeliveryNotePdfInput["order"] {
@@ -135,7 +129,5 @@ function toOrderInput(order: {
     clinic: order.doctor?.clinic ?? order.doctor?.address ?? null,
     patientName: order.patient?.name ?? "—",
     selectedTeeth: order.selectedTeeth ?? [],
-    workTypes: order.workTypes ?? [],
-    remarks: order.description ?? order.notes ?? null,
   };
 }

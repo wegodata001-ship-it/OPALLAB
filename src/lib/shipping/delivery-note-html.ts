@@ -21,7 +21,6 @@ export function buildDeliveryNoteHtml(input: {
 }): string {
   const { note, order, courierLabel, signature } = input;
   const teeth = order.selectedTeeth?.length ? order.selectedTeeth.join(", ") : "—";
-  const work = order.workTypes?.length ? order.workTypes.join(", ") : "—";
   const issued = input.issuedAt ?? new Date();
 
   const signatureBlock = signature?.imageUrl
@@ -56,9 +55,6 @@ export function buildDeliveryNoteHtml(input: {
           <tr><td style="text-align:right"><b>מרפאה</b></td><td style="text-align:right">${order.doctor?.clinic ?? order.doctor?.address ?? "—"}</td></tr>
           <tr><td style="text-align:right"><b>מטופל</b></td><td style="text-align:right">${order.patient.name}</td></tr>
           <tr><td style="text-align:right"><b>שיניים</b></td><td style="text-align:right" dir="ltr">${teeth}</td></tr>
-          <tr><td style="text-align:right"><b>סוג עבודה</b></td><td style="text-align:right">${work}</td></tr>
-          <tr><td style="text-align:right"><b>כמות</b></td><td style="text-align:right" dir="ltr">1</td></tr>
-          <tr><td style="text-align:right"><b>הערות</b></td><td style="text-align:right">${order.description ?? order.notes ?? "—"}</td></tr>
           <tr><td style="text-align:right"><b>שליח</b></td><td style="text-align:right">${courierLabel ?? "—"}</td></tr>
         </table>
         ${signatureBlock}

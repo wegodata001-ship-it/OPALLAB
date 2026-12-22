@@ -45,8 +45,6 @@ export interface DeliveryNotePdfInput {
     clinic: string | null;
     patientName: string;
     selectedTeeth: (string | number)[];
-    workTypes: string[];
-    remarks: string | null;
   };
   courierLabel?: string | null;
   signature?: { imageDataUrl: string; signedAt: Date; signerName?: string | null } | null;
@@ -57,7 +55,6 @@ export interface DeliveryNotePdfInput {
 export function buildDeliveryNotePdfDefinition(input: DeliveryNotePdfInput): TDocumentDefinitions {
   const { note, order } = input;
   const teeth = order.selectedTeeth.length ? order.selectedTeeth.join(", ") : "—";
-  const work = order.workTypes.length ? order.workTypes.join(", ") : "—";
   const issued = input.issuedAt ?? new Date();
 
   const row = (label: string, value: string | null | undefined): Content[] => [
@@ -75,9 +72,6 @@ export function buildDeliveryNotePdfDefinition(input: DeliveryNotePdfInput): TDo
         row("מרפאה", order.clinic),
         row("מטופל", order.patientName),
         row("שיניים", teeth),
-        row("סוג עבודה", work),
-        row("כמות", "1"),
-        row("הערות", order.remarks),
         row("שליח", input.courierLabel),
       ],
     },
