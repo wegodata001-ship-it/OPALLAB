@@ -1,7 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { buildDeliveryNoteHtml } from "./delivery-note-html";
 import {
+  buildDeliveryNotePdfDefinition,
   createDeliveryNotePdf,
   deliveryNoteFilename,
   isDeliveryNoteNumber,
@@ -33,9 +35,6 @@ async function main() {
       clinic: "מרפאת שיניים · סחנין",
       patientName: "משה כהן",
       selectedTeeth: [11, 12, 21],
-      workTypes: ["כתר זירקוניה", "גשר"],
-      remarks:
-        "לשים לב לגוון A2 ולצבע הבסיס של העבודה כולה לפני המשלוח למרפאה, ולבדוק את ההתאמה בפה (שן 21) לפני ההדבקה הסופית אצל הרופא",
     },
     courierLabel: "שליח בדיקה (0500000000)",
     signature: { imageDataUrl: PNG, signedAt: new Date("2026-12-22T08:30:00Z"), signerName: "מקבל בדיקה" },
@@ -46,9 +45,36 @@ async function main() {
 
   const minimal = await createDeliveryNotePdf({
     note: "DN-100000",
-    order: { serialNumber: "OP26-0001", doctorName: null, clinic: null, patientName: "", selectedTeeth: [], workTypes: [], remarks: null },
+    order: { serialNumber: "OP26-0001", doctorName: null, clinic: null, patientName: "", selectedTeeth: [] },
   });
   assert(minimal.subarray(0, 5).toString() === "%PDF-", "minimal PDF valid");
+
+  const sampleOrder = {
+    serialNumber: "OP26-0002",
+    doctor: { name: "ד״ר בדיקה", clinic: "מרפאה" },
+    patient: { name: "מטופל" },
+    selectedTeeth: [11],
+    workTypes: ["כתר"],
+    description: "תיאור פנימי",
+    notes: null,
+  } as unknown as Parameters<typeof buildDeliveryNoteHtml>[0]["order"];
+  const printHtml = buildDeliveryNoteHtml({ note: "DN-100001", order: sampleOrder });
+  const definition = JSON.stringify(
+    buildDeliveryNotePdfDefinition({
+      note: "DN-100001",
+      order: { serialNumber: "OP26-0002", doctorName: "ד״ר בדיקה", clinic: "מרפאה", patientName: "מטופל", selectedTeeth: [11] },
+    }),
+  );
+  for (const removed of ["סוג עבודה", "כמות", "הערות", "תיאור פנימי"]) {
+    assert(!printHtml.includes(removed), `print view must not contain "${removed}"`);
+  }
+  for (const word of ["עבודה", "כמות", "הערות"]) {
+    assert(!definition.includes(word), `download PDF must not contain "${word}"`);
+  }
+  for (const kept of ["מספר תעודה", "מספר הזמנה", "רופא", "מרפאה", "מטופל", "שיניים", "שליח", "חתימת מעבדה"]) {
+    assert(printHtml.includes(kept), `print view keeps "${kept}"`);
+  }
+  assert(definition.includes("מעבדה") && definition.includes("שליח"), "download PDF keeps courier + lab signature");
 
   if (process.env.DN_SAMPLE_OUT) {
     const out = join(process.env.DN_SAMPLE_OUT || tmpdir(), "DN-265707.pdf");
