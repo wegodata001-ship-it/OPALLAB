@@ -22,7 +22,7 @@ export type InventoryModuleType =
 
 type StockView = "cards" | "table" | "count" | "history";
 
-type Item = {
+export type Item = {
   id: string;
   name: string;
   modelName: string;
@@ -71,9 +71,10 @@ type CountLine = {
 };
 
 type CountDetail = CountRow & { inventoryType: InventoryModuleType; lines: CountLine[] };
-type Movement = { id: string; action: string; quantityBefore: number; quantityChange: number; quantityAfter: number; reason: string; userName: string; orderSerial: string; countSerial: number | null; createdAt: string };
+export type Movement = { id: string; action: string; quantityBefore: number; quantityChange: number; quantityAfter: number; reason: string; userName: string; orderSerial: string; countSerial: number | null; createdAt: string };
 
 const ACTION: Record<string, string> = {
+  ASSIGN: "פתיחת פריט במלאי",
   IN: "הוספת מלאי",
   OUT: "הפחתת מלאי",
   SET: "שינוי ידני",
@@ -457,45 +458,68 @@ export function InventoryStockPanel({ type, title, mode, onMode }: { type: Inven
           })}>אישור ועדכון יתרה</Button>
         </div>
       </Modal>
-      <Modal open={Boolean(movements)} onClose={() => setMovements(null)} title={`היסטוריית תנועות${movements ? ` — ${movements.title}` : ""}`} className="max-w-lg">
-        {movements && movements.rows.length === 0 ? <p className="text-sm text-slate-500">אין תנועות</p> : (
-          <ul className="space-y-2">{movements?.rows.map((row) => (
-            <li key={row.id} className="rounded-xl border border-slate-200 px-3 py-2 text-sm">
-              <p className="font-medium">{ACTION[row.action] ?? row.action}</p>
-              <p>{row.quantityBefore} → {row.quantityAfter} ({row.quantityChange > 0 ? `+${row.quantityChange}` : row.quantityChange})</p>
-              <p className="text-xs text-slate-500">{row.userName} · {new Date(row.createdAt).toLocaleString("he-IL")}{row.countSerial ? ` · ספירה #${row.countSerial}` : ""}{row.orderSerial ? ` · ${row.orderSerial}` : ""}</p>
-              {row.reason && <p>{row.reason}</p>}
-            </li>
-          ))}</ul>
-        )}
-      </Modal>
+      <MovementsModal movements={movements} onClose={() => setMovements(null)} />
     </>
   );
 }
 
-function ItemTable({ items, canEdit, allowNegative, selected, onToggle, onAdjust, onHistory }: { items: Item[]; canEdit: boolean; allowNegative: boolean; selected: string[]; onToggle: (id: string) => void; onAdjust: (id: string, delta: number) => void; onHistory: (item: Item) => void }) {
+export function MovementsModal({ movements, onClose }: { movements: { title: string; rows: Movement[] } | null; onClose: () => void }) {
+  return (
+    <Modal open={Boolean(movements)} onClose={onClose} title={`היסטוריית תנועות${movements ? ` — ${movements.title}` : ""}`} className="max-w-lg">
+      {movements && movements.rows.length === 0 ? <p className="text-sm text-slate-500">אין תנועות</p> : (
+        <ul className="space-y-2">{movements?.rows.map((row) => (
+          <li key={row.id} className="rounded-xl border border-slate-200 px-3 py-2 text-sm">
+            <p className="font-medium">{ACTION[row.action] ?? row.action}</p>
+            <p>{row.quantityBefore} → {row.quantityAfter} ({row.quantityChange > 0 ? `+${row.quantityChange}` : row.quantityChange})</p>
+            <p className="text-xs text-slate-500">{row.userName} · {new Date(row.createdAt).toLocaleString("he-IL")}{row.countSerial ? ` · ספירה #${row.countSerial}` : ""}{row.orderSerial ? ` · ${row.orderSerial}` : ""}</p>
+            {row.reason && <p>{row.reason}</p>}
+          </li>
+        ))}</ul>
+      )}
+    </Modal>
+  );
+}
+
+type ItemTableProps = {
+  items: Item[];
+  canEdit: boolean;
+  allowNegative: boolean;
+  selected?: string[];
+  onToggle?: (id: string) => void;
+  onAdjust: (id: string, delta: number) => void;
+  onHistory: (item: Item) => void;
+  /** Opens a full in/out/set dialog (owner stock). */
+  onMove?: (item: Item) => void;
+  /** Catalog images belong to the lab catalog; owner views show them read-only. */
+  mediaEditable?: boolean;
+  isLow?: (item: Item) => boolean;
+};
+
+export function ItemTable({ items, canEdit, allowNegative, selected, onToggle, onAdjust, onHistory, onMove, mediaEditable = canEdit, isLow }: ItemTableProps) {
   const media = useInventoryMedia();
   const leaf = MEDIA_LEAF[media.module];
+  const selectable = Boolean(selected && onToggle);
   if (items.length === 0) return <p className="text-sm text-slate-500">אין פריטי מלאי</p>;
   return (
     <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
       <table className="w-full min-w-[760px] text-sm">
         <thead className="bg-slate-900 text-white">
-          <tr>{["בחירה", "תמונה", "מוצר", "ברקוד", "כמות", ...(items.some((item) => item.updatedAt) ? ["עודכן"] : []), "פעולות"].map((label) => <th key={label} className="px-2 py-2 text-right font-medium">{label}</th>)}</tr>
+          <tr>{[...(selectable ? ["בחירה"] : []), "תמונה", "מוצר", "ברקוד", "כמות", ...(items.some((item) => item.updatedAt) ? ["עודכן"] : []), "פעולות"].map((label) => <th key={label} className="px-2 py-2 text-right font-medium">{label}</th>)}</tr>
         </thead>
         <tbody>
           {items.map((item) => (
             <tr key={item.id} id={`stock-row-${item.id}`} className="border-t border-slate-100">
-              <td className="px-2 py-2"><input type="checkbox" checked={selected.includes(item.id)} onChange={() => onToggle(item.id)} aria-label={`בחירת ${item.name}`} /></td>
-              <td className="px-2 py-2"><MediaFace kind={leaf} id={item.id} name={item.name} canEdit={canEdit} size="thumb" /></td>
+              {selectable && <td className="px-2 py-2"><input type="checkbox" checked={selected!.includes(item.id)} onChange={() => onToggle!(item.id)} aria-label={`בחירת ${item.name}`} /></td>}
+              <td className="px-2 py-2"><MediaFace kind={leaf} id={item.id} name={item.name} canEdit={mediaEditable} size="thumb" /></td>
               <td className="px-2 py-2 font-medium">{item.name}<span className="mt-0.5 block text-xs font-normal text-slate-500">{[item.modelName, item.kindName, item.colorName, item.sizeName].filter(Boolean).join(" · ")}</span></td>
               <td className="px-2 py-2">{item.barcode || media.byId.get(item.id)?.barcode || "—"}</td>
-              <td className="px-2 py-2 font-bold">{qtyLabel(item.quantity)}</td>
+              <td className={`px-2 py-2 font-bold ${isLow?.(item) ? "text-red-600" : ""}`}>{qtyLabel(item.quantity)}</td>
               {item.updatedAt && <td className="px-2 py-2 text-xs text-slate-500">{new Date(item.updatedAt).toLocaleString("he-IL")}</td>}
               <td className="px-2 py-2">
-                <div className="flex gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   {canEdit && <button type="button" aria-label="הוספה" className="flex h-7 w-7 items-center justify-center rounded-md border" onClick={() => onAdjust(item.id, 1)}><Plus className="h-3.5 w-3.5" /></button>}
                   {canEdit && <button type="button" aria-label="הפחתה" className="flex h-7 w-7 items-center justify-center rounded-md border" onClick={() => onAdjust(item.id, -1)} disabled={!allowNegative && (item.quantity ?? 0) <= 0}><Minus className="h-3.5 w-3.5" /></button>}
+                  {canEdit && onMove && <button type="button" className="rounded-md border px-2 py-1 text-xs text-slate-700 hover:bg-slate-50" onClick={() => onMove(item)}>כניסה / יציאה</button>}
                   <button type="button" className="text-xs text-slate-600 hover:underline" onClick={() => onHistory(item)}>היסטוריה</button>
                 </div>
               </td>

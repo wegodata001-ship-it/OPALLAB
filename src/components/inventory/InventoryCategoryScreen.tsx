@@ -9,7 +9,7 @@ export function InventoryCategoryScreen({ title }: { title: string }) {
     <>
       <Header title={title} />
       <Link
-        href="/inventory"
+        href="/inventory/lab"
         className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 shadow-sm transition hover:border-opal-gold hover:text-opal-gold-dark"
       >
         <ChevronRight className="h-4 w-4" />

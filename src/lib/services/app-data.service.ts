@@ -3905,6 +3905,10 @@ export class AppDataService {
         409,
       );
     }
+    const stockCount = await prisma.doctorStockItem.count({ where: { doctorId: id } });
+    if (stockCount > 0) {
+      throw new AppError("VALIDATION_ERROR", `לא ניתן למחוק רופא עם ${stockCount} פריטים במלאי שלו`, 409);
+    }
 
     const linkedUserId = doctor.userId;
 

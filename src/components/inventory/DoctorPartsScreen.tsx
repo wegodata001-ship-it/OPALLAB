@@ -306,7 +306,7 @@ export function DoctorPartsScreen() {
               setError(null);
               openFocus(part, hit.code);
             }} />
-            <Link href="/inventory" className="text-sm font-medium text-slate-600 hover:underline">חזרה למלאי</Link>
+            <Link href="/inventory/lab" className="text-sm font-medium text-slate-600 hover:underline">חזרה למלאי</Link>
           </div>
         }
       />
