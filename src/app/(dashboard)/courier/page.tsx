@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Camera, CheckCircle2, Loader2, MapPin, Phone, RefreshCw, Truck } from "lucide-react";
+import { Camera, CheckCircle2, Loader2, MapPin, PackageCheck, Phone, RefreshCw, Truck } from "lucide-react";
 import { useApp } from "@/providers/AppProvider";
 import { Button } from "@/components/ui/button";
 import { LAB_INFO } from "@/lib/constants/labels";
@@ -18,11 +18,13 @@ type CourierShipment = {
   notes: string | null;
   arrivedAt: string | null;
   arrivalPhotoUrl: string | null;
+  deliveryPhotoUrl: string | null;
+  deliveryRecipientName: string | null;
 };
 
 const STATUS_LABEL: Record<CourierShipment["status"], string> = {
   IN_TRANSIT: "בדרך",
-  ARRIVED: "הגעתי ליעד",
+  ARRIVED: "הגעתי ליעד · ממתין לאישור מסירה",
   DELIVERED: "נמסר",
 };
 
@@ -50,12 +52,14 @@ function getPosition(): Promise<{ latitude: number; longitude: number } | null> 
 
 function ShipmentCard({ shipment, onArrived }: { shipment: CourierShipment; onArrived: () => Promise<void> }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const deliveryFileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [recipientName, setRecipientName] = useState("");
   const d = shipment.destination;
   const mapsUrl = d.address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(d.address)}` : null;
 
-  async function submit(file: File) {
+  async function submit(file: File, action: "arrive" | "deliver") {
     setBusy(true);
     setError("");
     try {
@@ -66,8 +70,9 @@ function ShipmentCard({ shipment, onArrived }: { shipment: CourierShipment; onAr
         form.set("latitude", String(position.latitude));
         form.set("longitude", String(position.longitude));
       }
+      if (action === "deliver" && recipientName.trim()) form.set("recipientName", recipientName.trim());
       await readJson(
-        await fetch(`/api/courier/shipments/${shipment.id}/arrive`, { method: "POST", body: form, credentials: "include" }),
+        await fetch(`/api/courier/shipments/${shipment.id}/${action}`, { method: "POST", body: form, credentials: "include" }),
       );
       await onArrived();
     } catch (err) {
@@ -118,7 +123,7 @@ function ShipmentCard({ shipment, onArrived }: { shipment: CourierShipment; onAr
         <p className="text-xs text-slate-400">יצא: {formatTime(shipment.shippedAt)}</p>
       </div>
 
-      {shipment.arrivedAt ? (
+      {shipment.arrivedAt && (
         <div className="mt-3 flex items-center gap-3 rounded-xl bg-sky-50 p-2 text-sm text-sky-900">
           {shipment.arrivalPhotoUrl && (
             // eslint-disable-next-line @next/next/no-img-element
@@ -129,7 +134,54 @@ function ShipmentCard({ shipment, onArrived }: { shipment: CourierShipment; onAr
             הגעה תועדה · {formatTime(shipment.arrivedAt)}
           </span>
         </div>
-      ) : shipment.status === "IN_TRANSIT" ? (
+      )}
+      {shipment.status === "DELIVERED" && shipment.deliveredAt && (
+        <div className="mt-2 flex items-center gap-3 rounded-xl bg-emerald-50 p-2 text-sm text-emerald-900">
+          {shipment.deliveryPhotoUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={shipment.deliveryPhotoUrl} alt="" className="h-14 w-14 rounded-lg object-cover" />
+          )}
+          <span className="flex items-center gap-1">
+            <PackageCheck className="h-4 w-4" />
+            נמסר · {formatTime(shipment.deliveredAt)}
+            {shipment.deliveryRecipientName ? ` · ${shipment.deliveryRecipientName}` : ""}
+          </span>
+        </div>
+      )}
+      {shipment.status === "ARRIVED" && (
+        <div className="mt-3 space-y-2">
+          <input
+            ref={deliveryFileRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file) void submit(file, "deliver");
+            }}
+          />
+          <input
+            value={recipientName}
+            onChange={(e) => setRecipientName(e.target.value)}
+            placeholder="שם המקבל (לא חובה)"
+            maxLength={120}
+            className="h-11 w-full rounded-xl border border-slate-200 px-3 text-sm"
+          />
+          <Button
+            type="button"
+            size="lg"
+            disabled={busy}
+            onClick={() => deliveryFileRef.current?.click()}
+            className="h-14 w-full rounded-xl bg-sky-700 text-base font-bold text-white hover:bg-sky-800"
+          >
+            {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <PackageCheck className="h-5 w-5" />}
+            אישור מסירה — צילום
+          </Button>
+        </div>
+      )}
+      {!shipment.arrivedAt && shipment.status === "IN_TRANSIT" ? (
         <>
           <input
             ref={fileRef}
@@ -140,7 +192,7 @@ function ShipmentCard({ shipment, onArrived }: { shipment: CourierShipment; onAr
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = "";
-              if (file) void submit(file);
+              if (file) void submit(file, "arrive");
             }}
           />
           <Button
@@ -192,8 +244,8 @@ export default function CourierPage() {
     void apply(fetchCourierShipments());
   }, [apply]);
 
-  const open = shipments.filter((s) => s.status === "IN_TRANSIT");
-  const done = shipments.filter((s) => s.status !== "IN_TRANSIT");
+  const open = shipments.filter((s) => s.status !== "DELIVERED");
+  const done = shipments.filter((s) => s.status === "DELIVERED");
 
   return (
     <div className="mx-auto flex min-h-screen max-w-md flex-col px-4 py-6">

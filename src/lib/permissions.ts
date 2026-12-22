@@ -25,7 +25,8 @@ export type AppModule =
   | "deleted-orders"
   | "calendar"
   | "assistant-attendance"
-  | "courier";
+  | "courier"
+  | "finance";
 
 const ADMIN_MODULES: AppModule[] = [
   "dashboard",
@@ -44,7 +45,7 @@ const ADMIN_MODULES: AppModule[] = [
 ];
 
 /** Soft/permanent delete inbox — ADMIN & OWNER only (not secretary). */
-const SYSTEM_ADMIN_ONLY_MODULES: AppModule[] = ["deleted-orders"];
+const SYSTEM_ADMIN_ONLY_MODULES: AppModule[] = ["deleted-orders", "finance"];
 
 const LAB_EMPLOYEE_MODULES: AppModule[] = [
   "dashboard",
@@ -71,9 +72,27 @@ const ROLE_MODULES: Record<UserRole, AppModule[]> = {
   COURIER: ["courier"],
 };
 
-export function canAccessModule(user: Pick<User, "role" | "roles">, module: AppModule): boolean {
+type ModuleUser = Pick<User, "role" | "roles"> & { financeAccess?: boolean };
+
+export function canAccessModule(user: ModuleUser, module: AppModule): boolean {
   const roles = getUserRoles(user);
-  return roles.some((role) => ROLE_MODULES[role]?.includes(module) ?? false);
+  if (roles.some((role) => ROLE_MODULES[role]?.includes(module) ?? false)) return true;
+  return module === "finance" && hasExplicitFinanceGrant(user);
+}
+
+/** Lab staff explicitly granted finance access by an admin (never doctors / couriers / assistants). */
+function hasExplicitFinanceGrant(user: ModuleUser): boolean {
+  if (user.financeAccess !== true) return false;
+  return getUserRoles(user).some((role) => role !== "DOCTOR" && role !== "COURIER" && role !== "ASSISTANT");
+}
+
+export function canAccessFinance(user: ModuleUser): boolean {
+  return canAccessModule(user, "finance");
+}
+
+/** ADMIN / OWNER only — grant/revoke finance access, manage expense categories. */
+export function canManageFinanceSettings(user: Pick<User, "role" | "roles">): boolean {
+  return canDeleteOrdersRole(user);
 }
 
 /** @deprecated use canAccessModule */
@@ -81,7 +100,7 @@ export function canAccess(role: UserRole, module: AppModule): boolean {
   return ROLE_MODULES[role]?.includes(module) ?? false;
 }
 
-export function canAccessUser(user: Pick<User, "role" | "roles">, module: AppModule): boolean {
+export function canAccessUser(user: ModuleUser, module: AppModule): boolean {
   return canAccessModule(user, module);
 }
 

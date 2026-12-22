@@ -92,7 +92,7 @@ import {
 import { parseSlotFromNotes } from "@/lib/orders/upload-slots";
 import { defaultLabSettings } from "@/lib/constants/lab-settings";
 import { filterSnapshotForUser, buildOrderWhereForUser, canViewPatientIdNumber } from "@/lib/access-control";
-import { canEditOrderFinalPrice, isDoctorPortalUser } from "@/lib/permissions";
+import { canEditOrderFinalPrice, canManageFinanceSettings, isDoctorPortalUser } from "@/lib/permissions";
 import { resolveCourierId } from "@/lib/services/courier.service";
 import { logForbiddenAttempt } from "@/lib/rbac";
 import { hasStageCompletionRole } from "@/lib/workflow-permissions";
@@ -3522,6 +3522,15 @@ export class AppDataService {
     if (updates.hourlyRate !== undefined) data.hourlyRate = updates.hourlyRate;
     if (updates.isActive !== undefined) data.isActive = updates.isActive;
     if (updates.nfcTagId !== undefined) data.nfcTagId = updates.nfcTagId;
+
+    if (updates.financeAccess !== undefined && Boolean(updates.financeAccess) !== existing.financeAccess) {
+      const actor = actorId ? await prisma.user.findUnique({ where: { id: actorId } }) : null;
+      if (!actor || !canManageFinanceSettings(mapUser(actor))) {
+        throw new AppError("FORBIDDEN", "רק מנהל מערכת יכול להעניק הרשאת כספים", 403);
+      }
+      data.financeAccess = Boolean(updates.financeAccess);
+      auditDetails.financeAccess = { from: existing.financeAccess, to: Boolean(updates.financeAccess) };
+    }
 
     if (updates.roles?.length) {
       const roles = normalizeUserRoles(updates.roles);

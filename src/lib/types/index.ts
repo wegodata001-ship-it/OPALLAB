@@ -194,6 +194,8 @@ export interface User {
   salaryType?: SalaryType | null;
   hourlyRate?: number | null;
   color?: string | null;
+  /** Explicit grant to the "כספים — הכנסות והוצאות" area (ADMIN/OWNER have it by role). */
+  financeAccess?: boolean;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -446,6 +448,14 @@ export interface Shipment {
   arrivalLatitude?: number | null;
   arrivalLongitude?: number | null;
   arrivalNotes?: string | null;
+  deliveredByUserId?: string | null;
+  deliveryPhotoPath?: string | null;
+  /** Signed URL for the delivery confirmation photo (runtime). */
+  deliveryPhotoUrl?: string | null;
+  deliveryRecipientName?: string | null;
+  deliveryNotes?: string | null;
+  deliveryLatitude?: number | null;
+  deliveryLongitude?: number | null;
   notes?: string | null;
   createdAt: Date;
   recipientSignaturePath?: string | null;

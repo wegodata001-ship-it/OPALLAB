@@ -280,12 +280,15 @@ model User {
   hourlyRate Float?
   color      String?
   isActive   Boolean     @default(true)
+  /// Explicit grant to the finance module (incomes / expenses) for non ADMIN/OWNER users.
+  financeAccess Boolean  @default(false)
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
 
   doctor             Doctor?
   courier            Courier?
   shipmentArrivals   Shipment[]           @relation("ShipmentArrivedBy")
+  shipmentDeliveries Shipment[]           @relation("ShipmentDeliveredBy")
   productionSelections OrderProductionSelection[] @relation("ProductionSelectionRecordedBy")
   assignedOrders     Order[]              @relation("AssignedDesigner")
   processingOrders   Order[]              @relation("ProcessingEmployee")
@@ -371,6 +374,7 @@ model Doctor {
   user     User?     @relation(fields: [userId], references: [id])
   orders   Order[]
   payments Payment[]
+  financeIncomes FinanceIncome[]
   calendarEvents CalendarEvent[]
   prices   DoctorPrice[]
 
@@ -485,6 +489,7 @@ model Order {
   orderParts         OrderPart[]
   doctorPartMovements DoctorPartMovement[]
   payments           Payment[]
+  financeIncomes     FinanceIncome[]
   calendarEvents     CalendarEvent[]
   materialUses       ProductionMaterialUse[]
   productionSelections OrderProductionSelection[]
@@ -1374,6 +1379,13 @@ model Shipment {
   arrivalLatitude  Float?
   arrivalLongitude Float?
   arrivalNotes     String?
+  /// Courier "אישור מסירה" — explicit, only after arrival. deliveredAt is set only by this confirmation.
+  deliveredByUserId     String?
+  deliveryPhotoPath     String?
+  deliveryRecipientName String?
+  deliveryNotes         String?
+  deliveryLatitude      Float?
+  deliveryLongitude     Float?
   notes        String?
   createdAt    DateTime  @default(now())
   /// Optional recipient signature PNG in Storage
@@ -1389,9 +1401,91 @@ model Shipment {
   order     Order    @relation(fields: [orderId], references: [id])
   courier   Courier? @relation(fields: [courierId], references: [id], onDelete: SetNull)
   arrivedBy User?    @relation("ShipmentArrivedBy", fields: [arrivedByUserId], references: [id], onDelete: SetNull)
+  deliveredBy User?  @relation("ShipmentDeliveredBy", fields: [deliveredByUserId], references: [id], onDelete: SetNull)
 
   @@index([deliveryNote])
   @@index([courierId])
+  @@index([deliveredAt])
+  @@index([arrivedAt])
+}
+
+enum FinanceEntryStatus {
+  ACTIVE
+  CANCELLED
+}
+
+enum FinancePaymentMethod {
+  CASH
+  CREDIT_CARD
+  TRANSFER
+  CHECK
+  OTHER
+}
+
+/// Operational cash-flow: money actually received. Separate from doctor ledgers (Payment).
+model FinanceIncome {
+  id                String               @id @default(cuid())
+  date              DateTime
+  amount            Float
+  source            String
+  paymentMethod     FinancePaymentMethod
+  notes             String?
+  doctorId          String?
+  orderId           String?
+  status            FinanceEntryStatus   @default(ACTIVE)
+  cancelledAt       DateTime?
+  cancelledByUserId String?
+  cancelReason      String?
+  createdByUserId   String
+  updatedByUserId   String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  doctor Doctor? @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+  order  Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([date])
+  @@index([status, date])
+  @@index([doctorId])
+}
+
+model FinanceExpenseCategory {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  expenses FinanceExpense[]
+}
+
+/// Operational cash-flow: money actually paid out.
+model FinanceExpense {
+  id                String               @id @default(cuid())
+  date              DateTime
+  amount            Float
+  categoryId        String
+  payee             String?
+  paymentMethod     FinancePaymentMethod
+  description       String?
+  attachmentPath    String?
+  attachmentName    String?
+  attachmentMime    String?
+  status            FinanceEntryStatus   @default(ACTIVE)
+  cancelledAt       DateTime?
+  cancelledByUserId String?
+  cancelReason      String?
+  createdByUserId   String
+  updatedByUserId   String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  category FinanceExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@index([date])
+  @@index([status, date])
+  @@index([categoryId])
 }
 
 model Payment {

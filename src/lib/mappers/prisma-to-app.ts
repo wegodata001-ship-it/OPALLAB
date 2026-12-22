@@ -67,6 +67,7 @@ export function mapUser(user: PrismaUser): User {
     salaryType: user.salaryType,
     hourlyRate: user.hourlyRate,
     color: user.color,
+    financeAccess: user.financeAccess,
     isActive: user.isActive,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
@@ -96,11 +97,15 @@ export async function mapShipment(shipment: PrismaShipment): Promise<Shipment> {
   const arrivalPhotoUrl = shipment.arrivalPhotoPath
     ? await getSignedUrl(STORAGE_BUCKETS.ORDER_FILES, shipment.arrivalPhotoPath)
     : null;
+  const deliveryPhotoUrl = shipment.deliveryPhotoPath
+    ? await getSignedUrl(STORAGE_BUCKETS.ORDER_FILES, shipment.deliveryPhotoPath)
+    : null;
 
   return {
     ...shipment,
     recipientSignatureUrl,
     arrivalPhotoUrl,
+    deliveryPhotoUrl,
   };
 }
 

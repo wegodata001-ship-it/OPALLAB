@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Camera, MapPin } from "lucide-react";
+import { Camera, MapPin, PackageCheck } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import type { Courier, Shipment } from "@/lib/types";
 import { formatDateTime } from "@/lib/utils";
@@ -48,6 +48,13 @@ export function ShipmentCourierArrival({
 
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
+      {shipment.deliveredAt && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
+          <PackageCheck className="h-3.5 w-3.5" />
+          נמסר · {formatDateTime(shipment.deliveredAt)}
+          {shipment.deliveryRecipientName ? ` · ${shipment.deliveryRecipientName}` : ""}
+        </span>
+      )}
       {shipment.arrivedAt ? (
         <button
           type="button"
