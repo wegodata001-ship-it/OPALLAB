@@ -20,11 +20,14 @@ import {
   Trash2,
   Calendar,
   Landmark,
+  Home,
+  Plus,
+  Boxes,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/providers/AppProvider";
 import { LAB_INFO, USER_ROLE_LABELS } from "@/lib/constants/labels";
-import { canAccessUser, type AppModule } from "@/lib/permissions";
+import { canAccessUser, isDoctorPortalUser, type AppModule } from "@/lib/permissions";
 import { getUserRoles, isSystemAdminUser } from "@/lib/user-roles";
 import { InventoryReminderBell } from "@/components/inventory/InventoryReminderCenter";
 import { useState } from "react";
@@ -54,6 +57,22 @@ const navItems: NavItem[] = [
   { href: "/settings", label: "הגדרות", icon: Settings, module: "settings" },
 ];
 
+const doctorPortalNavItems: { href: string; label: string; icon: React.ElementType; exact?: boolean }[] = [
+  { href: "/portal", label: "ראשי", icon: Home, exact: true },
+  { href: "/portal/orders", label: "ההזמנות שלי", icon: ClipboardList },
+  { href: "/portal/new", label: "הזמנה חדשה", icon: Plus },
+  { href: "/portal/inventory", label: "המלאי שלי", icon: Boxes },
+  { href: "/portal/ledger", label: "כרטסת ותשלומים", icon: Wallet },
+];
+
+const navLinkClass = (active: boolean) =>
+  cn(
+    "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all",
+    active
+      ? "bg-opal-gold text-white font-medium shadow-md shadow-opal-gold/20"
+      : "text-slate-300 hover:bg-white/5 hover:text-white"
+  );
+
 export function Sidebar() {
   const pathname = usePathname();
   const { currentUser } = useApp();
@@ -62,6 +81,7 @@ export function Sidebar() {
   if (!currentUser) return null;
 
   const filteredNav = navItems.filter((item) => canAccessUser(currentUser, item.module));
+  const showDoctorPortalMenu = isDoctorPortalUser(currentUser);
 
   const NavContent = () => (
     <>
@@ -80,6 +100,32 @@ export function Sidebar() {
       <nav className="flex-1 py-4 px-3 space-y-0.5">
         {filteredNav.map((item) => {
           const Icon = item.icon;
+          if (item.module === "portal" && showDoctorPortalMenu) {
+            return (
+              <div key={item.href} role="group" aria-labelledby="doctor-portal-nav-title" className="space-y-0.5">
+                <p id="doctor-portal-nav-title" className="flex items-center gap-3 px-3 pb-1 pt-2 text-xs font-semibold text-opal-gold">
+                  <Icon className="h-5 w-5 shrink-0" />
+                  {item.label}
+                </p>
+                {doctorPortalNavItems.map((sub) => {
+                  const SubIcon = sub.icon;
+                  const subActive = sub.exact ? pathname === sub.href : pathname === sub.href || pathname.startsWith(sub.href + "/");
+                  return (
+                    <Link
+                      key={sub.href}
+                      href={sub.href}
+                      onClick={() => setMobileOpen(false)}
+                      aria-current={subActive ? "page" : undefined}
+                      className={navLinkClass(subActive)}
+                    >
+                      <SubIcon className="h-5 w-5 shrink-0" />
+                      {sub.label}
+                    </Link>
+                  );
+                })}
+              </div>
+            );
+          }
           const active =
             item.href === "/orders"
               ? pathname === "/orders" ||
@@ -90,12 +136,7 @@ export function Sidebar() {
               key={item.href}
               href={item.href}
               onClick={() => setMobileOpen(false)}
-              className={cn(
-                "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all",
-                active
-                  ? "bg-opal-gold text-white font-medium shadow-md shadow-opal-gold/20"
-                  : "text-slate-300 hover:bg-white/5 hover:text-white"
-              )}
+              className={navLinkClass(active)}
             >
               <Icon className="h-5 w-5 shrink-0" />
               {item.label}
