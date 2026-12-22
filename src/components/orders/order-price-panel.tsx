@@ -118,7 +118,7 @@ function ManualFinalPriceRow({
       </div>
       {manualOnly && canEdit && value == null && (
         <p className="text-xs text-slate-500">
-          אין מחיר מחושב מהמחירון — הזן מחיר ידני כדי שניתן יהיה לסיים את העבודה ולחייב בכרטסת.
+          אין מחיר מחושב מהמחירון — ההזמנה תסומן &quot;ממתין לתמחור&quot; ולא תחויב בכרטסת עד שיוזן מחיר.
         </p>
       )}
     </div>

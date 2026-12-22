@@ -9,6 +9,8 @@ import { ExportActions } from "@/components/shared/export-actions";
 import { DateRangeFilter } from "@/components/shared/date-range-filter";
 import { useApp } from "@/providers/AppProvider";
 import { StatusBadge } from "@/components/orders/status-badge";
+import { PricePendingBadge } from "@/components/orders/price-pending-badge";
+import { PRICE_PENDING_LABEL, isOrderPricePending } from "@/lib/orders/price-pending";
 import { ORDER_STATUS_LABELS } from "@/lib/constants/labels";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { Check, Circle, Loader2, RotateCcw, Search } from "lucide-react";
@@ -94,12 +96,16 @@ export default function WorkflowPage() {
     if (!confirmOrder) return;
     const serial = confirmOrder.serialNumber;
     const orderId = confirmOrder.id;
+    const pricePending = isOrderPricePending(confirmOrder);
     setConfirmOrder(null);
     await runStageAction(`admin-complete:${orderId}`, async () => {
       await adminCompleteProduction(orderId);
-      setActionSuccess("העבודה הסתיימה והועברה לשלב הבא");
+      setActionSuccess(
+        pricePending
+          ? `העבודה ${serial} הסתיימה והועברה לשלב הבא — ${PRICE_PENDING_LABEL}: לא נוצר חיוב בכרטסת עד להזנת מחיר.`
+          : "העבודה הסתיימה והועברה לשלב הבא",
+      );
     });
-    void serial;
   };
 
   return (
@@ -169,8 +175,9 @@ export default function WorkflowPage() {
                 </Link>
                 <p className="text-sm text-slate-300 mt-1">{formatPatientDisplay(order.patient)}</p>
                 <p className="text-xs text-slate-400">{order.doctor?.name ?? "—"}</p>
-                <div className="mt-3">
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   <StatusBadge status={order.status} />
+                  <PricePendingBadge order={order} />
                 </div>
                 <p className="text-xs text-slate-500 mt-2">יעד: {formatDate(order.completionDate)}</p>
                 {canForceComplete && canForceCompleteOrderProduction(order.status) && (

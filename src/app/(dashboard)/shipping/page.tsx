@@ -9,6 +9,7 @@ import { Modal } from "@/components/ui/modal";
 import { DateRangeFilter } from "@/components/shared/date-range-filter";
 import { useApp } from "@/providers/AppProvider";
 import { StatusBadge } from "@/components/orders/status-badge";
+import { PricePendingBadge } from "@/components/orders/price-pending-badge";
 import { formatDateTime } from "@/lib/utils";
 import { filterByDateRange } from "@/lib/date-filter";
 import { openWhatsAppUrl, printHtml } from "@/lib/export";
@@ -601,7 +602,10 @@ export default function ShippingPage() {
                   )}
                 >
                   <div className="flex justify-between">
-                    <StatusBadge status={o.status} />
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <StatusBadge status={o.status} />
+                      <PricePendingBadge order={o} />
+                    </span>
                     <span className="font-bold">{o.serialNumber}</span>
                   </div>
                   <p className="text-sm text-slate-500">
