@@ -7,9 +7,10 @@ import { Header } from "@/components/layout/sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import { InventoryModule, StockButtons, queueInventoryScan, useInventoryView } from "@/components/inventory/InventoryStockTools";
+import { InventoryModule, StockButtons, queueInventoryScan, useInventoryView, useScopedHref } from "@/components/inventory/InventoryStockTools";
 import { BarcodeScanBox, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { barcodeMarkup } from "@/lib/inventory/barcode-svg";
+import { inventoryFetch } from "@/lib/inventory/inventory-scope";
 
 type StockKind = "CLINIC_MATERIALS" | "OTHER_MATERIALS";
 
@@ -36,6 +37,8 @@ const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 
 type StockResponse = {
   canEdit: boolean;
+  canAdjust?: boolean;
+  owner?: { doctorId: string; doctorName: string };
   items: StockItem[];
 };
 
@@ -46,7 +49,7 @@ async function requestStock(input: {
   query?: string;
 }): Promise<StockResponse> {
   const query = input.query ?? `?kind=${input.kind}`;
-  const res = await fetch(`/api/inventory/simple-stock${query}`, {
+  const res = await inventoryFetch(`/api/inventory/simple-stock${query}`, {
     method: input.method,
     credentials: "include",
     headers: input.body ? { "Content-Type": "application/json" } : undefined,
@@ -64,6 +67,9 @@ async function requestStock(input: {
 export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: string }) {
   const [items, setItems] = useState<StockItem[]>([]);
   const [canEdit, setCanEdit] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
+  const [owned, setOwned] = useState(false);
+  const backHref = useScopedHref("/inventory/lab");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -90,6 +96,8 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
   const apply = useCallback((data: StockResponse) => {
     setItems(data.items);
     setCanEdit(data.canEdit);
+    setCanAdjust(data.canAdjust ?? data.canEdit);
+    setOwned(Boolean(data.owner));
   }, []);
 
   const run = useCallback(
@@ -223,14 +231,14 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
           form.set("entityId", editing.id);
           form.set("file", draftFile);
           form.set("makePrimary", "1");
-          const uploaded = await fetch("/api/inventory/media", { method: "POST", credentials: "include", body: form });
+          const uploaded = await inventoryFetch("/api/inventory/media", { method: "POST", credentials: "include", body: form });
           const uploadedBody = await uploaded.json();
           if (!uploaded.ok || !uploadedBody.success) throw new Error(uploadedBody?.error?.message ?? "העלאת התמונה נכשלה");
-          if (current) await fetch(`/api/inventory/media?imageId=${encodeURIComponent(current.id)}`, { method: "DELETE", credentials: "include" });
+          if (current) await inventoryFetch(`/api/inventory/media?imageId=${encodeURIComponent(current.id)}`, { method: "DELETE", credentials: "include" });
         }
         const previous = media.byId.get(editing.id)?.barcode ?? "";
         if (draftBarcode.trim() !== previous) {
-          const response = await fetch("/api/inventory/media", {
+          const response = await inventoryFetch("/api/inventory/media", {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
@@ -264,7 +272,7 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
     form.set("barcode", draftBarcode.trim());
     if (draftFile) form.set("file", draftFile);
     const ok = await run(async () => {
-      const response = await fetch("/api/inventory/simple-stock", { method: "POST", credentials: "include", body: form });
+      const response = await inventoryFetch("/api/inventory/simple-stock", { method: "POST", credentials: "include", body: form });
       const json = await response.json() as { success: boolean; data?: StockResponse; error?: { message?: string } };
       if (!json.success || !json.data) throw new Error(json.error?.message ?? "שגיאה בשמירה");
       return json.data;
@@ -284,7 +292,7 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
     setHistoryTitle(item.name);
     setHistoryRows([]);
     try {
-      const response = await fetch(`/api/inventory/simple-stock?kind=${kind}&history=1&id=${encodeURIComponent(item.id)}`, { credentials: "include" });
+      const response = await inventoryFetch(`/api/inventory/simple-stock?kind=${kind}&history=1&id=${encodeURIComponent(item.id)}`, { credentials: "include" });
       const json = await response.json() as { success?: boolean; data?: { history?: HistoryRow[] }; error?: { message?: string } };
       if (!json.success) throw new Error(json.error?.message ?? "שגיאה בטעינת ההיסטוריה");
       setHistoryRows(json.data?.history ?? []);
@@ -301,7 +309,7 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
       let body = "";
       for (const byte of bytes) body += alphabet[byte % alphabet.length];
       const code = `OP${body}`;
-      const response = await fetch(`/api/inventory/media?code=${encodeURIComponent(code)}`, { credentials: "include" });
+      const response = await inventoryFetch(`/api/inventory/media?code=${encodeURIComponent(code)}`, { credentials: "include" });
       const json = await response.json() as { success?: boolean; data?: { match?: unknown } };
       if (json.success && !json.data?.match) {
         setDraftBarcode(code);
@@ -345,7 +353,7 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
               setError(null);
               setScanned(found);
             } : undefined} />
-            <Link href="/inventory/lab" className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">
+            <Link href={backHref} className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">
               חזרה למלאי
             </Link>
           </div>
@@ -391,10 +399,10 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
       ) : kind === "CLINIC_MATERIALS" ? (
         layout === "cards" ? (
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {visible.map((item) => <ClinicCard key={item.id} item={item} canEdit={canEdit} busy={busy} barcode={media.byId.get(item.id)?.barcode ?? ""} onEdit={openEdit} onDelete={setPendingDelete} onHistory={(row) => void openHistory(row)} onDelta={(id, delta) => void changeQuantity(id, { delta })} />)}
+            {visible.map((item) => <ClinicCard key={item.id} item={item} canEdit={canEdit} canAdjust={canAdjust} canHistory={canEdit || owned} busy={busy} barcode={media.byId.get(item.id)?.barcode ?? ""} onEdit={openEdit} onDelete={setPendingDelete} onHistory={(row) => void openHistory(row)} onDelta={(id, delta) => void changeQuantity(id, { delta })} />)}
           </div>
         ) : (
-          <ClinicTable items={visible} canEdit={canEdit} busy={busy} barcodeOf={(id) => media.byId.get(id)?.barcode ?? ""} onEdit={openEdit} onDelete={setPendingDelete} onHistory={(row) => void openHistory(row)} onDelta={(id, delta) => void changeQuantity(id, { delta })} />
+          <ClinicTable items={visible} canEdit={canEdit} canAdjust={canAdjust} canHistory={canEdit || owned} busy={busy} barcodeOf={(id) => media.byId.get(id)?.barcode ?? ""} onEdit={openEdit} onDelete={setPendingDelete} onHistory={(row) => void openHistory(row)} onDelta={(id, delta) => void changeQuantity(id, { delta })} />
         )
       ) : (
         <>
@@ -425,7 +433,7 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
                       {item.unit && <span className="mr-1 text-xs font-normal text-slate-500">{item.unit}</span>}
                     </td>
                     <td className="px-4 py-3">
-                      {canEdit && (
+                      {canAdjust && (
                         <QuantityControl item={item} disabled={busy} onChange={changeQuantity} />
                       )}
                     </td>
@@ -454,10 +462,10 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
                     {item.unit && <span className="mr-1 text-xs font-normal text-slate-500">{item.unit}</span>}
                   </p>
                 </div>
-                {canEdit && (
+                {(canEdit || canAdjust) && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    <QuantityControl item={item} disabled={busy} onChange={changeQuantity} />
-                    <RowActions item={item} disabled={busy} onEdit={openEdit} onDelete={setPendingDelete} />
+                    {canAdjust && <QuantityControl item={item} disabled={busy} onChange={changeQuantity} />}
+                    {canEdit && <RowActions item={item} disabled={busy} onEdit={openEdit} onDelete={setPendingDelete} />}
                   </div>
                 )}
               </li>
@@ -503,7 +511,7 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
             onRemoveImage={editing ? () => {
               const image = media.byId.get(editing.id)?.images.find((row) => row.isPrimary) ?? media.byId.get(editing.id)?.images[0];
               if (!image) return;
-              void fetch(`/api/inventory/media?imageId=${encodeURIComponent(image.id)}`, { method: "DELETE", credentials: "include" }).then(() => media.reload());
+              void inventoryFetch(`/api/inventory/media?imageId=${encodeURIComponent(image.id)}`, { method: "DELETE", credentials: "include" }).then(() => media.reload());
             } : undefined}
           />
         ) : (
@@ -549,7 +557,7 @@ export function SimpleStockScreen({ kind, title }: { kind: StockKind; title: str
             <p className="text-sm text-slate-500">ברקוד: {media.byId.get(scanned.id)?.barcode || "—"}</p>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => { queueInventoryScan(kind, { entityId: scanned.id, code: media.byId.get(scanned.id)?.barcode ?? "" }); setScanned(null); setMode("count"); }}>ספירת מלאי</Button>
-              {canEdit && <Button onClick={() => { void changeQuantity(scanned.id, { delta: 1 }); setScanned({ ...scanned, quantity: scanned.quantity + 1 }); }}>הוספת כמות</Button>}
+              {canAdjust && <Button onClick={() => { void changeQuantity(scanned.id, { delta: 1 }); setScanned({ ...scanned, quantity: scanned.quantity + 1 }); }}>הוספת כמות</Button>}
             </div>
           </div>
         )}
@@ -609,6 +617,8 @@ function stockStatus(item: StockItem) {
 function ClinicCard(props: {
   item: StockItem;
   canEdit: boolean;
+  canAdjust: boolean;
+  canHistory: boolean;
   busy: boolean;
   barcode: string;
   onEdit: (item: StockItem) => void;
@@ -624,13 +634,13 @@ function ClinicCard(props: {
       <p className="text-sm text-slate-600">{props.item.quantity} {props.item.unit || "יח׳"}</p>
       <p className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-medium ${status.className}`}>{status.label}</p>
       <p className="mt-1 truncate text-xs text-slate-500">{props.barcode || "אין ברקוד"}</p>
-      {props.canEdit && (
+      {(props.canEdit || props.canAdjust || props.canHistory) && (
         <div className="mt-3 flex flex-wrap items-center gap-1">
-          <button type="button" aria-label="הוספת כמות" className="flex h-8 w-8 items-center justify-center rounded-lg border" disabled={props.busy} onClick={() => props.onDelta(props.item.id, 1)}><Plus className="h-4 w-4" /></button>
-          <button type="button" aria-label="הפחתת כמות" className="flex h-8 w-8 items-center justify-center rounded-lg border" disabled={props.busy || props.item.quantity <= 0} onClick={() => props.onDelta(props.item.id, -1)}><Minus className="h-4 w-4" /></button>
-          <button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={() => props.onEdit(props.item)}>עריכה</button>
-          <button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={() => props.onHistory(props.item)}>היסטוריה</button>
-          <button type="button" aria-label="מחיקה" className="rounded-lg p-1 text-red-600" onClick={() => props.onDelete(props.item)}><Trash2 className="h-4 w-4" /></button>
+          {props.canAdjust && <button type="button" aria-label="הוספת כמות" className="flex h-8 w-8 items-center justify-center rounded-lg border" disabled={props.busy} onClick={() => props.onDelta(props.item.id, 1)}><Plus className="h-4 w-4" /></button>}
+          {props.canAdjust && <button type="button" aria-label="הפחתת כמות" className="flex h-8 w-8 items-center justify-center rounded-lg border" disabled={props.busy || props.item.quantity <= 0} onClick={() => props.onDelta(props.item.id, -1)}><Minus className="h-4 w-4" /></button>}
+          {props.canEdit && <button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={() => props.onEdit(props.item)}>עריכה</button>}
+          {props.canHistory && <button type="button" className="rounded-lg border px-2 py-1 text-xs" onClick={() => props.onHistory(props.item)}>היסטוריה</button>}
+          {props.canEdit && <button type="button" aria-label="מחיקה" className="rounded-lg p-1 text-red-600" onClick={() => props.onDelete(props.item)}><Trash2 className="h-4 w-4" /></button>}
         </div>
       )}
     </article>
@@ -640,6 +650,8 @@ function ClinicCard(props: {
 function ClinicTable(props: {
   items: StockItem[];
   canEdit: boolean;
+  canAdjust: boolean;
+  canHistory: boolean;
   busy: boolean;
   barcodeOf: (id: string) => string;
   onEdit: (item: StockItem) => void;
@@ -664,12 +676,12 @@ function ClinicTable(props: {
                 <td className="px-3 py-2 font-bold">{item.quantity}</td>
                 <td className="px-3 py-2"><span className={`rounded-full px-2 py-0.5 text-xs ${status.className}`}>{status.label}</span></td>
                 <td className="px-3 py-2">
-                  {props.canEdit && (
+                  {(props.canEdit || props.canAdjust || props.canHistory) && (
                     <div className="flex gap-1">
-                      <button type="button" aria-label="הוספת כמות" disabled={props.busy} onClick={() => props.onDelta(item.id, 1)}><Plus className="h-4 w-4" /></button>
-                      <button type="button" aria-label="הפחתת כמות" disabled={props.busy || item.quantity <= 0} onClick={() => props.onDelta(item.id, -1)}><Minus className="h-4 w-4" /></button>
-                      <button type="button" className="text-xs" onClick={() => props.onEdit(item)}>עריכה</button>
-                      <button type="button" className="text-xs" onClick={() => props.onHistory(item)}>היסטוריה</button>
+                      {props.canAdjust && <button type="button" aria-label="הוספת כמות" disabled={props.busy} onClick={() => props.onDelta(item.id, 1)}><Plus className="h-4 w-4" /></button>}
+                      {props.canAdjust && <button type="button" aria-label="הפחתת כמות" disabled={props.busy || item.quantity <= 0} onClick={() => props.onDelta(item.id, -1)}><Minus className="h-4 w-4" /></button>}
+                      {props.canEdit && <button type="button" className="text-xs" onClick={() => props.onEdit(item)}>עריכה</button>}
+                      {props.canHistory && <button type="button" className="text-xs" onClick={() => props.onHistory(item)}>היסטוריה</button>}
                     </div>
                   )}
                 </td>

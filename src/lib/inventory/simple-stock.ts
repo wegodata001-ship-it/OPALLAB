@@ -1,6 +1,7 @@
 import type { SimpleStockKind } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/errors/app-error";
+import { ownerMinimum, ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 import { setInventoryBarcode, uploadInventoryImage } from "@/lib/inventory/inventory-media";
 
 export type SimpleStockItemRow = {
@@ -74,7 +75,7 @@ function mapItem(row: {
   };
 }
 
-export async function listSimpleStock(kind: SimpleStockKind): Promise<SimpleStockItemRow[]> {
+export async function listSimpleStock(kind: SimpleStockKind, stock?: OwnerQuantities): Promise<SimpleStockItemRow[]> {
   const rows = await prisma.simpleStockItem.findMany({
     where: { kind, archivedAt: null },
     orderBy: { name: "asc" },
@@ -84,7 +85,11 @@ export async function listSimpleStock(kind: SimpleStockKind): Promise<SimpleStoc
     select: { itemId: true, minQuantity: true },
   });
   const mins = new Map(thresholds.map((row) => [row.itemId, row.minQuantity]));
-  return rows.map((row) => mapItem(row, mins.get(row.id) ?? null));
+  return rows.map((row) => {
+    const item = mapItem(row, mins.get(row.id) ?? null);
+    if (!stock) return item;
+    return { ...item, quantity: ownerQuantity(stock, row.id, item.quantity, 0), minQuantity: ownerMinimum(stock, row.id, item.minQuantity, null), updatedAt: stock.get(row.id)?.updatedAt ?? item.updatedAt };
+  });
 }
 
 export async function listSimpleStockHistory(id: string): Promise<SimpleStockHistoryRow[]> {

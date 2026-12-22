@@ -8,6 +8,7 @@ import { currentDueDate, dateKey, modulePath, taskStatusLabel, type CountTaskSta
 import { STORAGE_BUCKETS } from "@/lib/supabase/admin";
 import { getSignedUrl } from "@/lib/supabase/storage";
 import { canDeleteOrders } from "@/lib/user-roles";
+import { loadAllOwnerQuantities } from "@/lib/inventory/owner-stock";
 
 export type StockStatus = "ok" | "low" | "zero" | "negative" | "unset";
 
@@ -105,23 +106,72 @@ function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
-export async function loadInventoryDashboard(user: Pick<User, "role" | "roles">, filters: DashboardFilters) {
+const NULLABLE_QUANTITY = new Set<string>(["ZIRCONIA", "TITANIUM", "DRILLS"]);
+
+async function ownerProducts(doctorId: string) {
+  const [products, stock] = await Promise.all([listReportProducts(), loadAllOwnerQuantities(doctorId)]);
+  return products.map((row) => {
+    const held = stock.get(row.module)?.get(row.id);
+    return {
+      ...row,
+      quantity: held?.quantity ?? (NULLABLE_QUANTITY.has(row.module) ? null : 0),
+      minQuantity: held?.minQuantity ?? null,
+      updatedAt: held?.updatedAt ?? "",
+    };
+  });
+}
+
+async function ownerMovements(doctorId: string, products: ReportProduct[], from?: Date, to?: Date): Promise<ReportMovement[]> {
+  const byId = new Map(products.map((row) => [`${row.module}:${row.id}`, row]));
+  const rows = await prisma.doctorStockMovement.findMany({
+    where: { doctorId, createdAt: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } },
+    orderBy: { createdAt: "desc" },
+    take: 2000,
+    include: { stockItem: { select: { module: true, itemId: true } }, performer: { select: { name: true } } },
+  });
+  return rows.map((row) => {
+    const product = byId.get(`${row.stockItem.module}:${row.stockItem.itemId}`);
+    return {
+      id: row.id,
+      category: product?.category ?? MODULE_LABELS[row.stockItem.module as ReportModule] ?? row.stockItem.module,
+      itemId: row.stockItem.itemId,
+      itemName: product?.name ?? "",
+      action: row.action === "IN" || row.action === "ASSIGN" ? "הוספת מלאי" : row.action === "OUT" ? "הפחתת מלאי" : "שינוי ידני",
+      quantityBefore: row.quantityBefore,
+      quantityChange: row.quantityChange,
+      quantityAfter: row.quantityAfter,
+      source: "ידני",
+      userName: row.performer.name,
+      createdAt: row.createdAt.toISOString(),
+    };
+  });
+}
+
+/** `owner` reads one doctor's balances against the shared catalog; lab counts, tasks and alerts stay out of it. */
+export async function loadInventoryDashboard(user: Pick<User, "role" | "roles">, filters: DashboardFilters, owner?: { doctorId: string }) {
   const history = windowOrDefault(filters.from, filters.to);
   const prior = previousWindow(history.from, history.to);
   const audiences: InventoryAlertAudience[] = canDeleteOrders(user) ? ["MANAGER", "SECRETARY", "BOTH"] : ["SECRETARY", "BOTH"];
+  const ownerCatalog = owner ? await ownerProducts(owner.doctorId) : null;
   const [products, counts, movements, priorMovements, tasks, policies, alerts, partCodes, usageCount] = await Promise.all([
-    listReportProducts(),
-    listReportCounts(),
-    listReportMovements(history.from, history.to),
-    prior ? listReportMovements(prior.from, prior.to) : Promise.resolve([] as ReportMovement[]),
-    prisma.inventoryCountTask.findMany({
-      include: { assignedTo: { select: { name: true } }, count: { select: { createdBy: { select: { name: true } }, createdAt: true, status: true } } },
-      orderBy: { dueDate: "desc" },
-    }),
-    prisma.inventoryCountPolicy.findMany(),
-    prisma.inventoryAlert.findMany({ where: { status: "OPEN", audience: { in: audiences } }, orderBy: { createdAt: "desc" }, take: 40 }),
+    ownerCatalog ?? listReportProducts(),
+    owner ? Promise.resolve([] as Awaited<ReturnType<typeof listReportCounts>>) : listReportCounts(),
+    owner && ownerCatalog ? ownerMovements(owner.doctorId, ownerCatalog, history.from, history.to) : listReportMovements(history.from, history.to),
+    prior
+      ? owner && ownerCatalog
+        ? ownerMovements(owner.doctorId, ownerCatalog, prior.from, prior.to)
+        : listReportMovements(prior.from, prior.to)
+      : Promise.resolve([] as ReportMovement[]),
+    owner
+      ? Promise.resolve([])
+      : prisma.inventoryCountTask.findMany({
+          include: { assignedTo: { select: { name: true } }, count: { select: { createdBy: { select: { name: true } }, createdAt: true, status: true } } },
+          orderBy: { dueDate: "desc" },
+        }),
+    owner ? Promise.resolve([]) : prisma.inventoryCountPolicy.findMany(),
+    owner ? Promise.resolve([]) : prisma.inventoryAlert.findMany({ where: { status: "OPEN", audience: { in: audiences } }, orderBy: { createdAt: "desc" }, take: 40 }),
     prisma.doctorPart.findMany({ where: { archivedAt: null }, select: { id: true, code: true } }),
-    prisma.productionMaterialUse.count({ where: { removedAt: null, recordedAt: { ...(history.from ? { gte: history.from } : {}), ...(history.to ? { lte: history.to } : {}) } } }),
+    owner ? Promise.resolve(0) : prisma.productionMaterialUse.count({ where: { removedAt: null, recordedAt: { ...(history.from ? { gte: history.from } : {}), ...(history.to ? { lte: history.to } : {}) } } }),
   ]);
 
   const codeByPart = new Map(partCodes.map((row) => [row.id, row.code]));

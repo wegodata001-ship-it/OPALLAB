@@ -29,6 +29,7 @@ import type {
 } from "@/lib/inventory/titanium-catalog";
 import { titaniumQuantityTotal, toggleTitaniumId } from "@/lib/inventory/titanium-tree";
 import { cn } from "@/lib/utils";
+import { inventoryFetch } from "@/lib/inventory/inventory-scope";
 
 type Category = {
   id: string;
@@ -40,6 +41,8 @@ type Category = {
 
 type CatalogResponse = {
   canEdit: boolean;
+  canAdjust?: boolean;
+  owner?: { doctorId: string; doctorName: string };
   notice: string | null;
   category: Category;
   models: TitaniumModelNode[];
@@ -75,7 +78,7 @@ async function requestCatalog(input: {
   query?: string;
 }): Promise<CatalogResponse> {
   const form = typeof FormData !== "undefined" && input.body instanceof FormData;
-  const res = await fetch(`/api/inventory/titanium${input.query ?? ""}`, {
+  const res = await inventoryFetch(`/api/inventory/titanium${input.query ?? ""}`, {
     method: input.method,
     credentials: "include",
     headers: input.body && !form ? { "Content-Type": "application/json" } : undefined,
@@ -225,6 +228,8 @@ function TitaniumCatalogBody() {
   const [category, setCategory] = useState<Category | null>(null);
   const [models, setModels] = useState<TitaniumModelNode[]>([]);
   const [canEdit, setCanEdit] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
+  const [owned, setOwned] = useState(false);
   const [openModels, setOpenModels] = useState<string[]>([]);
   const [openRadii, setOpenRadii] = useState<string[]>([]);
   const [arrange, setArrange] = useState(false);
@@ -254,6 +259,8 @@ function TitaniumCatalogBody() {
     setCategory(data.category);
     setModels(data.models);
     setCanEdit(data.canEdit);
+    setCanAdjust(data.canAdjust ?? data.canEdit);
+    setOwned(Boolean(data.owner));
     setDetailsDraft(data.category.details);
     if (data.notice) setNotice(data.notice);
   }, []);
@@ -321,7 +328,7 @@ function TitaniumCatalogBody() {
     if (savedRadiusBarcode.trim()) return;
     for (let attempt = 0; attempt < 6; attempt += 1) {
       const code = suggestBarcode();
-      const res = await fetch(`/api/inventory/media?code=${encodeURIComponent(code)}`, { credentials: "include" });
+      const res = await inventoryFetch(`/api/inventory/media?code=${encodeURIComponent(code)}`, { credentials: "include" });
       const json = (await res.json()) as { success?: boolean; data?: { match: unknown } };
       if (json.success && !json.data?.match) {
         setRadiusBarcode(code);
@@ -361,7 +368,7 @@ function TitaniumCatalogBody() {
       }
       const data = await requestCatalog({ method: "PATCH", body: { kind: "radius", id: radiusDialog.radius.id, name: radiusName } });
       if (radiusBarcode.trim() !== savedRadiusBarcode.trim()) {
-        const response = await fetch("/api/inventory/media", {
+        const response = await inventoryFetch("/api/inventory/media", {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json" },
@@ -384,10 +391,10 @@ function TitaniumCatalogBody() {
         form.set("entityId", radiusDialog.radius.id);
         form.set("file", radiusFile);
         form.set("makePrimary", "1");
-        const response = await fetch("/api/inventory/media", { method: "POST", credentials: "include", body: form });
+        const response = await inventoryFetch("/api/inventory/media", { method: "POST", credentials: "include", body: form });
         const json = (await response.json()) as { success?: boolean; error?: { message?: string } };
         if (!json.success) throw new Error(json.error?.message ?? "העלאת התמונה נכשלה");
-        if (previousId) await fetch(`/api/inventory/media?imageId=${previousId}`, { method: "DELETE", credentials: "include" });
+        if (previousId) await inventoryFetch(`/api/inventory/media?imageId=${previousId}`, { method: "DELETE", credentials: "include" });
       }
       return data;
     });
@@ -407,7 +414,7 @@ function TitaniumCatalogBody() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch("/api/inventory/counts", {
+      const res = await inventoryFetch("/api/inventory/counts", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -478,7 +485,7 @@ function TitaniumCatalogBody() {
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/inventory/counts?type=TITANIUM&history=1&itemId=${encodeURIComponent(size.id)}`, { credentials: "include" });
+      const res = await inventoryFetch(`/api/inventory/counts?type=TITANIUM&history=1&itemId=${encodeURIComponent(size.id)}`, { credentials: "include" });
       const json = (await res.json()) as { success: boolean; data?: { movements?: Movement[] }; error?: { message?: string } };
       if (!json.success) throw new Error(json.error?.message ?? "שגיאה בטעינת היסטוריה");
       setHistory({ title: size.label, rows: json.data?.movements ?? [] });
@@ -507,7 +514,7 @@ function TitaniumCatalogBody() {
 
         {error && <p className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         {notice && <p className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">{notice}</p>}
-        {!canEdit && !loading && (
+        {!canEdit && !canAdjust && !loading && (
           <p className="mb-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">צפייה בלבד. עריכת המלאי זמינה למנהל. ספירת מלאי נשארת בכפתור למעלה.</p>
         )}
 
@@ -621,6 +628,7 @@ function TitaniumCatalogBody() {
                               index={radiusIndex}
                               total={radii.length}
                               canEdit={canEdit}
+                              canAdjust={canAdjust}
                               arrange={arrange}
                               busy={busy}
                               sizeDraft={newSizes[radius.id] ?? ""}
@@ -743,14 +751,14 @@ function TitaniumCatalogBody() {
                 </div>
               </div>
               {countNote && <p className="text-sm text-slate-600">{countNote}</p>}
-              {focus.kind === "size" && (
+              {focus.kind === "size" && !owned && (
                 <label className="block text-sm font-medium text-slate-700">כמות שנספרה
                   <input className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm" inputMode="numeric" value={counted} onChange={(event) => setCounted(event.target.value)} aria-label="כמות שנספרה" />
                 </label>
               )}
               <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setFocus(null)}>סגירה</Button>
-                {focus.kind === "size" && <Button disabled={busy} onClick={() => void saveSizeCount()}>שמירת ספירה</Button>}
+                {focus.kind === "size" && !owned && <Button disabled={busy} onClick={() => void saveSizeCount()}>שמירת ספירה</Button>}
               </div>
             </div>
           )}
@@ -823,6 +831,7 @@ function RadiusBranch({
   index,
   total,
   canEdit,
+  canAdjust,
   arrange,
   busy,
   sizeDraft,
@@ -846,6 +855,7 @@ function RadiusBranch({
   index: number;
   total: number;
   canEdit: boolean;
+  canAdjust: boolean;
   arrange: boolean;
   busy: boolean;
   sizeDraft: string;
@@ -906,6 +916,7 @@ function RadiusBranch({
                   sizeIndex={sizeIndex}
                   total={sizes.length}
                   canEdit={canEdit}
+                  canAdjust={canAdjust}
                   arrange={arrange}
                   busy={busy}
                   draft={countDrafts[size.id] ?? ""}
@@ -936,6 +947,7 @@ type SizeControlProps = {
   sizeIndex: number;
   total: number;
   canEdit: boolean;
+  canAdjust: boolean;
   arrange: boolean;
   busy: boolean;
   draft: string;
@@ -947,7 +959,7 @@ type SizeControlProps = {
   onHistory: () => void;
 };
 
-function SizeControls({ size, sizeIndex, total, canEdit, arrange, busy, draft, onRename, onMove, onDelete, onAdjust, onDraft, onHistory }: SizeControlProps) {
+function SizeControls({ size, sizeIndex, total, canEdit, canAdjust, arrange, busy, draft, onRename, onMove, onDelete, onAdjust, onDraft, onHistory }: SizeControlProps) {
   const media = useInventoryMedia();
   const barcode = media.byId.get(size.id)?.barcode ?? "";
   const parsed = Number(draft);
@@ -958,7 +970,7 @@ function SizeControls({ size, sizeIndex, total, canEdit, arrange, busy, draft, o
       <EditableName value={size.label} canEdit={canEdit} onSave={onRename} className="text-sm font-medium text-slate-800" />
       {barcode && <span className="text-xs text-slate-500">{barcode}</span>}
       <span className={cn("min-w-8 text-center text-sm font-bold", size.quantity === 0 ? "text-red-600" : "text-slate-900")}>{formatQty(size.quantity)}</span>
-      {canEdit && (
+      {canAdjust && (
         <>
           <button type="button" aria-label="הוספה" disabled={busy} className="rounded-lg bg-opal-gold px-2 py-1 text-xs font-medium text-white disabled:opacity-50" onClick={() => onAdjust(size.id, { delta: 1 })}><Plus className="inline h-3.5 w-3.5" /> הוספה</button>
           <button type="button" aria-label="הפחתה" disabled={busy || (size.quantity ?? 0) <= 0} className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 disabled:opacity-50" onClick={() => onAdjust(size.id, { delta: -1 })}><Minus className="inline h-3.5 w-3.5" /> הפחתה</button>

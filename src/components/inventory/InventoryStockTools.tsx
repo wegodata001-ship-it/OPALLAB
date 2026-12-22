@@ -9,6 +9,10 @@ import { Modal } from "@/components/ui/modal";
 import { downloadInventoryReport } from "@/components/inventory/InventoryReportsScreen";
 import { BarcodeScanBox, hasInventoryMedia, InventoryMediaProvider, MediaFace, useInventoryMedia } from "@/components/inventory/InventoryMedia";
 import { MEDIA_LEAF } from "@/lib/inventory/inventory-media-shared";
+import { inventoryFetch } from "@/lib/inventory/inventory-scope";
+import { InventoryOwnerBar, useInventoryScope } from "@/components/inventory/InventoryScope";
+
+export { useInventoryScope, useScopedHref } from "@/components/inventory/InventoryScope";
 
 export type InventoryModuleType =
   | "ZIRCONIA"
@@ -122,13 +126,13 @@ export function useInventoryView(type: InventoryModuleType): [StockView, (mode: 
 }
 
 async function requestCounts(type: InventoryModuleType, input?: { method?: "GET" | "POST"; query?: string; body?: unknown }) {
-  const res = await fetch(`/api/inventory/counts${input?.query ?? `?type=${type}`}`, {
+  const res = await inventoryFetch(`/api/inventory/counts${input?.query ?? `?type=${type}`}`, {
     method: input?.method ?? "GET",
     credentials: "include",
     headers: input?.body ? { "Content-Type": "application/json" } : undefined,
     body: input?.body ? JSON.stringify(input.body) : undefined,
   });
-  const json = (await res.json()) as { success: boolean; data?: { canEdit?: boolean; canCount?: boolean; items?: Item[]; counts?: CountRow[]; count?: CountDetail; movements?: Movement[] }; error?: { message?: string } };
+  const json = (await res.json()) as { success: boolean; data?: { canEdit?: boolean; canCount?: boolean; canAdjust?: boolean; items?: Item[]; counts?: CountRow[]; count?: CountDetail; movements?: Movement[] }; error?: { message?: string } };
   if (!json.success || !json.data) throw new Error(json.error?.message ?? "השמירה נכשלה");
   return json.data;
 }
@@ -159,6 +163,7 @@ export function queueInventoryScan(type: InventoryModuleType, hit: { entityId: s
 export function StockButtons({ type, onLeafScan }: { type: InventoryModuleType; onLeafScan?: (hit: { module: string; entityKind: string; entityId: string; code: string }) => void }) {
   const [mode, setMode] = useInventoryView(type);
   const [scanError, setScanError] = useState<string | null>(null);
+  const owned = useInventoryScope().kind !== "lab";
   return (
     <div className="flex w-full flex-wrap items-center gap-1 sm:w-auto">
       {mode === "cards" && (
@@ -180,8 +185,8 @@ export function StockButtons({ type, onLeafScan }: { type: InventoryModuleType; 
       )}
       <ModeButton active={mode === "cards"} onClick={() => setMode("cards")}>כרטיסים</ModeButton>
       <ModeButton active={mode === "table"} onClick={() => setMode("table")}>תצוגת טבלה</ModeButton>
-      <ModeButton active={mode === "count"} onClick={() => setMode("count")}>ספירת מלאי</ModeButton>
-      <details className="relative">
+      {!owned && <ModeButton active={mode === "count"} onClick={() => setMode("count")}>ספירת מלאי</ModeButton>}
+      {!owned && <details className="relative">
         <summary className="cursor-pointer list-none rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700">הדפסה</summary>
         <div className="absolute left-0 z-20 mt-1 w-52 rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-lg">
           <MenuButton onClick={() => openExport(type, "table", "html")}>הדפס טבלת מלאי</MenuButton>
@@ -193,8 +198,8 @@ export function StockButtons({ type, onLeafScan }: { type: InventoryModuleType; 
           <MenuButton onClick={() => openExport(type, "sheet", "xlsx")}>Excel דף ספירה</MenuButton>
           <MenuButton onClick={() => void downloadInventoryReport({ kind: type === "DRILLS" ? "drills" : "current-stock", scope: "filtered", categories: type, images: "1", barcodes: "1" }).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "הפקת הדוח נכשלה"))}>PDF מלאי הקטגוריה</MenuButton>
         </div>
-      </details>
-      <ModeButton active={mode === "history"} onClick={() => setMode("history")}>היסטוריה</ModeButton>
+      </details>}
+      {!owned && <ModeButton active={mode === "history"} onClick={() => setMode("history")}>היסטוריה</ModeButton>}
     </div>
   );
 }
@@ -208,9 +213,13 @@ function MenuButton({ onClick, children }: { onClick: () => void; children: Reac
 }
 
 export function InventoryModule({ type, title, children }: { type: InventoryModuleType; title: string; children: ReactNode }) {
-  const [mode, setMode] = useInventoryView(type);
+  const [stored, setMode] = useInventoryView(type);
+  const scope = useInventoryScope();
+  // Lab counting sessions and their history belong to the lab stock only.
+  const mode = scope.kind !== "lab" && (stored === "count" || stored === "history") ? "table" : stored;
   const covered = hasInventoryMedia(type);
-  const body = mode === "cards" ? children : <InventoryStockPanel type={type} title={title} mode={mode} onMode={setMode} />;
+  const view = mode === "cards" ? children : <InventoryStockPanel type={type} title={title} mode={mode} onMode={setMode} />;
+  const body = scope.kind === "lab" ? view : <><InventoryOwnerBar scope={scope} />{view}</>;
   if (covered) return body;
   return <InventoryMediaProvider module={type}>{body}</InventoryMediaProvider>;
 }
@@ -224,6 +233,7 @@ export function InventoryStockPanel({ type, title, mode, onMode }: { type: Inven
   const [counts, setCounts] = useState<CountRow[]>([]);
   const [canEdit, setCanEdit] = useState(false);
   const [canCount, setCanCount] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
   const [count, setCount] = useState<CountDetail | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [meta, setMeta] = useState({ counterName: "", location: "", notes: "" });
@@ -246,6 +256,7 @@ export function InventoryStockPanel({ type, title, mode, onMode }: { type: Inven
     setCounts(data.counts ?? []);
     setCanEdit(Boolean(data.canEdit));
     setCanCount(Boolean(data.canCount ?? data.canEdit));
+    setCanAdjust(Boolean(data.canAdjust ?? data.canEdit));
   }, [type]);
 
   useEffect(() => {
@@ -258,6 +269,7 @@ export function InventoryStockPanel({ type, title, mode, onMode }: { type: Inven
         setCounts(data.counts ?? []);
         setCanEdit(Boolean(data.canEdit));
         setCanCount(Boolean(data.canCount ?? data.canEdit));
+        setCanAdjust(Boolean(data.canAdjust ?? data.canEdit));
         const draft = (data.counts ?? []).find((row) => row.status === "DRAFT");
         if (mode === "count" && draft) {
           const opened = await requestCounts(type, { query: `?type=${type}&countId=${draft.id}` });
@@ -362,7 +374,7 @@ export function InventoryStockPanel({ type, title, mode, onMode }: { type: Inven
     <>
       <Header title={title} description="טבלה, ספירה והדפסה" actions={<StockButtons type={type} />} />
       {error && <p className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      {!canEdit && !canCount && !loading && <p className="mb-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">צפייה בלבד. ספירה ועדכון כמות זמינים למנהל.</p>}
+      {!canEdit && !canCount && !canAdjust && !loading && <p className="mb-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">צפייה בלבד. ספירה ועדכון כמות זמינים למנהל.</p>}
       {!canEdit && canCount && !loading && <p className="mb-3 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">אפשר לצפות, לסרוק ולבצע ספירה. עדכון כמות ואישור ספירה זמינים למנהל.</p>}
       <div className="mb-3 space-y-2">
         <BarcodeScanBox onFound={onScan} />
@@ -437,10 +449,10 @@ export function InventoryStockPanel({ type, title, mode, onMode }: { type: Inven
             const data = await requestCounts(type, { method: "POST", body: { action: "create", type, itemIds } });
             if (data.count) openCount(data.count);
           })}>{selected.length > 0 ? `ספירה ל-${selected.length} פריטים` : "ספירת מלאי חדשה"}</Button>}
-          <ItemTable items={visibleItems} canEdit={canEdit} allowNegative={type === "DOCTOR_PARTS"} selected={selected} onToggle={(id) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} onAdjust={(id, delta) => void run(async () => { await requestCounts(type, { method: "POST", body: { action: "adjust", type, itemId: id, delta } }); await load(); })} onHistory={(item) => void run(async () => { const data = await requestCounts(type, { query: `?type=${type}&history=1&itemId=${item.id}` }); setMovements({ title: item.name, rows: data.movements ?? [] }); })} />
+          <ItemTable items={visibleItems} canEdit={canAdjust} mediaEditable={canEdit} allowNegative={type === "DOCTOR_PARTS" && canEdit} selected={selected} onToggle={(id) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} onAdjust={(id, delta) => void run(async () => { await requestCounts(type, { method: "POST", body: { action: "adjust", type, itemId: id, delta } }); await load(); })} onHistory={(item) => void run(async () => { const data = await requestCounts(type, { query: `?type=${type}&history=1&itemId=${item.id}` }); setMovements({ title: item.name, rows: data.movements ?? [] }); })} />
         </div>
       ) : (
-        <ItemTable items={visibleItems} canEdit={canEdit} allowNegative={type === "DOCTOR_PARTS"} selected={selected} onToggle={(id) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} onAdjust={(id, delta) => void run(async () => { await requestCounts(type, { method: "POST", body: { action: "adjust", type, itemId: id, delta } }); await load(); })} onHistory={(item) => void run(async () => { const data = await requestCounts(type, { query: `?type=${type}&history=1&itemId=${item.id}` }); setMovements({ title: item.name, rows: data.movements ?? [] }); })} />
+        <ItemTable items={visibleItems} canEdit={canAdjust} mediaEditable={canEdit} allowNegative={type === "DOCTOR_PARTS" && canEdit} selected={selected} onToggle={(id) => setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} onAdjust={(id, delta) => void run(async () => { await requestCounts(type, { method: "POST", body: { action: "adjust", type, itemId: id, delta } }); await load(); })} onHistory={(item) => void run(async () => { const data = await requestCounts(type, { query: `?type=${type}&history=1&itemId=${item.id}` }); setMovements({ title: item.name, rows: data.movements ?? [] }); })} />
       )}
 
       <Modal open={confirmApprove} onClose={() => setConfirmApprove(false)} title="אישור ספירה" className="max-w-sm">

@@ -8,6 +8,7 @@ import { renderInventoryWorkbook } from "@/lib/inventory/inventory-report-excel"
 import { applyProductFilters, renderInventoryReport, selectCounts, type ReportRequest } from "@/lib/inventory/inventory-report-pdf";
 import { MODULE_LABELS, REPORT_KINDS, REPORT_LABELS, type InventoryReportKind } from "@/lib/inventory/inventory-reports";
 import { assertModuleAccess, requireSessionUser } from "@/lib/rbac";
+import { ownerPayload, resolveInventoryOwner } from "@/lib/inventory/owner-stock";
 
 function parseDate(value: string | null) {
   if (!value) return undefined;
@@ -50,9 +51,14 @@ function requestFromUrl(url: URL, producedBy: string): ReportRequest {
 export async function GET(request: Request) {
   try {
     const user = await requireSessionUser();
-    await assertModuleAccess(user, "inventory", "INVENTORY_REPORT");
+    const owner = await resolveInventoryOwner(user, request);
+    if (!owner) await assertModuleAccess(user, "inventory", "INVENTORY_REPORT");
     const url = new URL(request.url);
     const format = url.searchParams.get("format");
+    if (owner && (url.searchParams.get("view") !== "dashboard" || format === "xlsx")) {
+      throw new AppError("FORBIDDEN", "במלאי רופא זמין דוח הניתוח בלבד", 403);
+    }
+    const ownerArg = owner ? { doctorId: owner.doctorId } : undefined;
     if (url.searchParams.get("view") === "dashboard" && format !== "pdf" && format !== "xlsx") {
       const filters: DashboardFilters = {
         from: parseDate(url.searchParams.get("from")),
@@ -68,7 +74,7 @@ export async function GET(request: Request) {
         direction: url.searchParams.get("dir") === "desc" ? "desc" : "asc",
       };
       if (filters.to && url.searchParams.get("to")?.length === 10) filters.to = new Date(filters.to.getTime() + 24 * 60 * 60 * 1000 - 1);
-      return jsonOk(await loadInventoryDashboard(user, filters));
+      return jsonOk({ ...(await loadInventoryDashboard(user, filters, ownerArg)), ...(owner ? ownerPayload(owner) : {}) });
     }
     if (format === "preview") {
       const report = requestFromUrl(url, user.name);
@@ -114,9 +120,9 @@ export async function GET(request: Request) {
         sort: "name",
         direction: "asc",
       };
-      const data = await loadInventoryDashboard(user, filters);
+      const data = await loadInventoryDashboard(user, filters, ownerArg);
       const file = await renderDashboardPdf({
-        title: "דוחות וניתוח מלאי",
+        title: owner ? `דוח מלאי — ${owner.doctorName}` : "דוחות וניתוח מלאי",
         producedBy: user.name,
         filters: data.stockNote,
         headers: ["קטגוריה", "שם", "כמות", "מינימום", "סטטוס", "ברקוד"],

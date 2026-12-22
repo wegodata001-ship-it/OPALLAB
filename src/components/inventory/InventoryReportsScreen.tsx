@@ -7,6 +7,8 @@ import { Header } from "@/components/layout/sidebar";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { MODULE_LABELS, REPORT_KINDS, REPORT_LABELS, type InventoryReportKind, type ReportModule } from "@/lib/inventory/inventory-reports";
+import { inventoryFetch, scopedInventoryHref } from "@/lib/inventory/inventory-scope";
+import { InventoryOwnerBar, useInventoryScope } from "@/components/inventory/InventoryScope";
 
 type Kpi = { id: string; label: string; value: number; hint: string; delta: { value: number; label: string } | null };
 type Item = {
@@ -99,7 +101,7 @@ export async function downloadInventoryReport(params: Record<string, string | un
   const format = params.format === "xlsx" ? "xlsx" : "pdf";
   const query = new URLSearchParams({ format });
   for (const [key, value] of Object.entries(params)) if (value) query.set(key, value);
-  const response = await fetch(`/api/inventory/reports?${query.toString()}`, { credentials: "include" });
+  const response = await inventoryFetch(`/api/inventory/reports?${query.toString()}`, { credentials: "include" });
   const type = response.headers.get("content-type") ?? "";
   const expected = format === "pdf" ? "pdf" : "spreadsheet";
   if (!response.ok || !type.includes(expected)) {
@@ -168,6 +170,9 @@ export function InventoryReportsScreen() {
   const [selected, setSelected] = useState<Item | null>(null);
   const [zoom, setZoom] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ title: string; total: number; columns: string[]; rows: string[][] } | null>(null);
+  const scope = useInventoryScope();
+  const owned = scope.kind !== "lab";
+  const backHref = scopedInventoryHref("/inventory/lab", scope);
 
   const params = useMemo(() => {
     const search = new URLSearchParams({ view: "dashboard", page: String(page), sort, dir: direction });
@@ -187,7 +192,7 @@ export function InventoryReportsScreen() {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`/api/inventory/reports?${params.toString()}`, { credentials: "include" });
+        const response = await inventoryFetch(`/api/inventory/reports?${params.toString()}`, { credentials: "include" });
         const json = (await response.json()) as { success?: boolean; data?: Dashboard; error?: { message?: string } };
         if (!json.success || !json.data) throw new Error(json.error?.message ?? "שגיאה בטעינה");
         if (!cancelled) setData(json.data);
@@ -228,13 +233,25 @@ export function InventoryReportsScreen() {
     }
   }
 
+  async function produceOwnerPdf() {
+    setBusy("owner-pdf");
+    setError(null);
+    try {
+      await downloadInventoryReport({ kind: "dashboard", view: "dashboard", format: "pdf", from, to, categories: categories.join(","), model, stock, q: query.trim() });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "הפקת הדוח נכשלה");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function showPreview(kind: InventoryReportKind) {
     setBusy(`${kind}-preview`);
     setError(null);
     try {
       const search = new URLSearchParams(reportParams(kind) as Record<string, string>);
       search.set("format", "preview");
-      const response = await fetch(`/api/inventory/reports?${search.toString()}`, { credentials: "include" });
+      const response = await inventoryFetch(`/api/inventory/reports?${search.toString()}`, { credentials: "include" });
       const json = (await response.json()) as { success?: boolean; data?: { title: string; total: number; columns: string[]; rows: string[][] }; error?: { message?: string } };
       if (!json.success || !json.data) throw new Error(json.error?.message ?? "התצוגה נכשלה");
       setPreview(json.data);
@@ -265,7 +282,8 @@ export function InventoryReportsScreen() {
 
   return (
     <>
-      <Header title="דוחות וניתוח מלאי" description="מצב המלאים, ספירות, תנועות ודוחות מנתוני המערכת" actions={<div className="flex flex-wrap items-center gap-2"><Button variant="outline" size="sm" onClick={() => setReloadKey((current) => current + 1)}><RefreshCw className="h-4 w-4" />רענון</Button><Button size="sm" disabled={Boolean(busy)} onClick={() => void produce("current-stock", "pdf")}>{busy === "current-stock-pdf" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}PDF</Button><Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => void produce("current-stock", "xlsx")}>{busy === "current-stock-xlsx" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sheet className="h-4 w-4" />}Excel</Button><Link href="/inventory/lab" className="text-sm text-slate-600">חזרה למלאי</Link></div>} />
+      {scope.kind !== "lab" && <InventoryOwnerBar scope={scope} />}
+      <Header title={owned ? "דוח מלאי" : "דוחות וניתוח מלאי"} description={owned ? "מצב המלאי והתנועות של הרופא בלבד" : "מצב המלאים, ספירות, תנועות ודוחות מנתוני המערכת"} actions={<div className="flex flex-wrap items-center gap-2"><Button variant="outline" size="sm" onClick={() => setReloadKey((current) => current + 1)}><RefreshCw className="h-4 w-4" />רענון</Button>{owned ? <Button size="sm" disabled={Boolean(busy)} onClick={() => void produceOwnerPdf()}>{busy === "owner-pdf" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}PDF</Button> : <><Button size="sm" disabled={Boolean(busy)} onClick={() => void produce("current-stock", "pdf")}>{busy === "current-stock-pdf" ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}PDF</Button><Button variant="outline" size="sm" disabled={Boolean(busy)} onClick={() => void produce("current-stock", "xlsx")}>{busy === "current-stock-xlsx" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sheet className="h-4 w-4" />}Excel</Button></>}<Link href={backHref} className="text-sm text-slate-600">חזרה למלאי</Link></div>} />
       {error && <p className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       <details className="mb-4 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm" open>
         <summary className="cursor-pointer text-sm font-medium text-slate-800">סינון</summary>
@@ -274,7 +292,7 @@ export function InventoryReportsScreen() {
           <label className="text-xs text-slate-500">עד תאריך<input aria-label="עד תאריך" type="date" value={to} onChange={(event) => { setTo(event.target.value); setPage(1); }} className="mt-1 h-10 w-full rounded-lg border px-2 text-sm text-slate-900" /></label>
           <label className="text-xs text-slate-500">דגם<select aria-label="דגם" value={model} onChange={(event) => { setModel(event.target.value); setPage(1); }} className="mt-1 h-10 w-full rounded-lg border px-2 text-sm"><option value="">כל הדגמים</option>{data?.models.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
           <label className="text-xs text-slate-500">מצב מלאי<select aria-label="מצב מלאי" value={stock} onChange={(event) => { setStock(event.target.value); setPage(1); }} className="mt-1 h-10 w-full rounded-lg border px-2 text-sm">{STOCKS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-          <label className="text-xs text-slate-500">עובד<select aria-label="עובד" value={userId} onChange={(event) => { setUserId(event.target.value); setPage(1); }} className="mt-1 h-10 w-full rounded-lg border px-2 text-sm"><option value="">כל העובדים</option>{data?.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select></label>
+          {!owned && <label className="text-xs text-slate-500">עובד<select aria-label="עובד" value={userId} onChange={(event) => { setUserId(event.target.value); setPage(1); }} className="mt-1 h-10 w-full rounded-lg border px-2 text-sm"><option value="">כל העובדים</option>{data?.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name}</option>)}</select></label>}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
           {Object.entries(MODULE_LABELS).filter(([id]) => id !== "CLASSIC").map(([id, label]) => (
@@ -284,7 +302,7 @@ export function InventoryReportsScreen() {
       </details>
       {data && <p className="mb-3 text-xs text-slate-500">{data.stockNote}{data.history.assumed ? " גרף התנועות מציג 30 ימים אחרונים כל עוד לא נבחר טווח." : ""}</p>}
       <section className="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
-        {(data?.kpis ?? []).map((kpi) => (
+        {(data?.kpis ?? []).filter((kpi) => !owned || (kpi.id !== "missed" && kpi.id !== "pending")).map((kpi) => (
           <button key={kpi.id} type="button" onClick={() => pickKpi(kpi.id)} className={`rounded-2xl border bg-white p-3 text-right shadow-sm ${stock === kpi.id ? "border-opal-gold" : "border-slate-200"}`}>
             <span className="block text-xs text-slate-500">{kpi.label}</span>
             <span className="mt-1 block text-2xl font-bold text-slate-900">{loading ? "…" : kpi.value}</span>
@@ -306,17 +324,17 @@ export function InventoryReportsScreen() {
           <h2 className="mb-3 font-bold text-slate-900">תנועות מלאי</h2>
           <MovementChart rows={data?.movementSeries ?? []} />
         </article>
-        <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        {!owned && <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <h2 className="mb-3 font-bold text-slate-900">ספירות</h2>
           <Bars rows={data?.countChart ?? []} />
           {data?.countDelta && <p className="mt-2 text-[11px] text-slate-500">{data.countDelta.value > 0 ? "+" : ""}{data.countDelta.value} {data.countDelta.label}</p>}
-        </article>
+        </article>}
         <article className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <h2 className="mb-3 font-bold text-slate-900">מצב מלאי נוכחי</h2>
           <Bars rows={data?.stockChart ?? []} onPick={(id) => { setStock(id); setPage(1); }} />
         </article>
       </section>
-      <section id="count-control" className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      {!owned && <><section id="count-control" className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <h2 className="mb-1 font-bold text-slate-900">בקרת ספירות</h2>
         <p className="mb-3 text-xs text-slate-500">ספירה שלא הושלמה נשארת במצב הפתוח שלה.</p>
         <div className="overflow-x-auto">
@@ -353,7 +371,7 @@ export function InventoryReportsScreen() {
           {data?.recommendations.map((item) => <p key={item.id} className="mb-2 text-sm text-slate-700">{item.body}</p>)}
           <p className="text-sm text-slate-700">{data?.usageNote} בתקופה: {data?.materialUsage.records ?? 0} רשומות תיעוד.</p>
         </article>
-      </section>
+      </section></>}
       <section className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-bold text-slate-900">טבלת מלאי</h2>
@@ -398,7 +416,7 @@ export function InventoryReportsScreen() {
           <span className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((current) => current - 1)}>הקודם</Button><span>{page} / {pages}</span><Button variant="outline" size="sm" disabled={page >= pages} onClick={() => setPage((current) => current + 1)}>הבא</Button></span>
         </div>
       </section>
-      <section className="space-y-4">
+      {!owned && <section className="space-y-4">
         <h2 className="font-bold text-slate-900">מרכז דוחות</h2>
         {GROUPS.map((group) => (
           <div key={group.title}>
@@ -431,7 +449,7 @@ export function InventoryReportsScreen() {
           </article>
         </div>
         <p className="text-[11px] text-slate-400">{REPORT_KINDS.length} דוחות מלאי פעילים, בנוסף לדוח השימוש בייצור.</p>
-      </section>
+      </section>}
       <Modal open={Boolean(selected)} onClose={() => setSelected(null)} title={selected?.name ?? "פריט"} className="max-w-lg">
         {selected && (
           <div className="space-y-2 text-sm">
@@ -442,7 +460,7 @@ export function InventoryReportsScreen() {
             <p>סטטוס {selected.statusLabel}</p>
             <p>ברקוד {selected.barcode || "אין"}</p>
             <p>ספירה אחרונה {when(selected.lastCountAt)}</p>
-            <Link className="inline-block text-slate-900 underline" href={selected.href}>פתיחת הקטגוריה</Link>
+            <Link className="inline-block text-slate-900 underline" href={scopedInventoryHref(selected.href, scope)}>פתיחת הקטגוריה</Link>
           </div>
         )}
       </Modal>

@@ -1,6 +1,7 @@
 import type { BmmaStockAction } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/errors/app-error";
+import { ownerMinimum, ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 
 export type BmmaHeightNode = {
   id: string;
@@ -128,7 +129,15 @@ function summarize(colors: BmmaColorNode[]): BmmaSummary {
   };
 }
 
-export async function getBmmaCatalog(): Promise<BmmaCatalog> {
+export async function getBmmaCatalog(stock?: OwnerQuantities): Promise<BmmaCatalog> {
+  const mapOwnedColor = (row: Parameters<typeof mapColor>[0]) => {
+    const color = mapColor(row);
+    if (!stock) return color;
+    return {
+      ...color,
+      heights: color.heights.map((height) => ({ ...height, quantity: ownerQuantity(stock, height.id, height.quantity, 0), minQuantity: ownerMinimum(stock, height.id, height.minQuantity, 0) })),
+    };
+  };
   const category = await requireCategory();
   const [models, directColors] = await Promise.all([
     prisma.bmmaModel.findMany({
@@ -153,9 +162,9 @@ export async function getBmmaCatalog(): Promise<BmmaCatalog> {
     name: model.name,
     sortOrder: model.sortOrder,
     archivedAt: model.archivedAt?.toISOString() ?? null,
-    colors: model.colors.map(mapColor),
+    colors: model.colors.map(mapOwnedColor),
   }));
-  const direct = directColors.map(mapColor);
+  const direct = directColors.map(mapOwnedColor);
   const allColors = [...direct, ...modelNodes.flatMap((model) => model.colors)];
 
   return {

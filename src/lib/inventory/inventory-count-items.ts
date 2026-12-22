@@ -1,5 +1,6 @@
 import type { InventoryModuleType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 
 export type CountableItem = {
   id: string;
@@ -152,12 +153,19 @@ async function listCountableItemsRaw(type: InventoryModuleType): Promise<Countab
   }));
 }
 
-export async function listCountableItems(type: InventoryModuleType): Promise<CountableItem[]> {
+const NULLABLE_QUANTITY = new Set<InventoryModuleType>(["ZIRCONIA", "TITANIUM", "DRILLS"]);
+
+export async function listCountableItems(type: InventoryModuleType, stock?: OwnerQuantities): Promise<CountableItem[]> {
   const items = await listCountableItemsRaw(type);
   const codes = await prisma.inventoryScanCode.findMany({
     where: { module: type },
     select: { entityId: true, code: true },
   });
   const byId = new Map(codes.map((row) => [row.entityId, row.code]));
-  return items.map((item) => ({ ...item, barcode: byId.get(item.id) || item.barcode }));
+  const empty = NULLABLE_QUANTITY.has(type) ? null : 0;
+  return items.map((item) => ({
+    ...item,
+    barcode: byId.get(item.id) || item.barcode,
+    ...(stock ? { quantity: ownerQuantity(stock, item.id, item.quantity, empty), updatedAt: stock.get(item.id)?.updatedAt } : {}),
+  }));
 }

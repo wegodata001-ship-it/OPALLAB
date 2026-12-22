@@ -13,6 +13,16 @@ import { assertCanManageInventory, requireSessionUser } from "@/lib/rbac";
 import { canCreateOrders, canEditOrders } from "@/lib/permissions";
 import { canAccessModule } from "@/lib/permissions";
 import { isSystemAdminUser } from "@/lib/user-roles";
+import {
+  adjustOwnerStock,
+  assertOwnerCanAdjust,
+  listOwnerMovements,
+  loadOwnerQuantities,
+  ownerPayload,
+  rejectOwnerCatalogEdit,
+  resolveInventoryOwner,
+  type InventoryOwner,
+} from "@/lib/inventory/owner-stock";
 
 function parseDate(value: string | null): Date | undefined {
   if (!value) return undefined;
@@ -26,9 +36,27 @@ async function assertCanView(user: Awaited<ReturnType<typeof requireSessionUser>
   throw new AppError("FORBIDDEN", "אין הרשאה לצפות בחלקים", 403);
 }
 
+async function ownerParts(owner: InventoryOwner) {
+  return { ...ownerPayload(owner), parts: await listDoctorParts(await loadOwnerQuantities(owner.doctorId, "DOCTOR_PARTS")), summary: null };
+}
+
+function ownerScope(user: Awaited<ReturnType<typeof requireSessionUser>>, request: Request) {
+  return resolveInventoryOwner(user, request, { explicitOnly: true });
+}
+
 export async function GET(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await ownerScope(user, request);
+    if (owner) {
+      const url = new URL(request.url);
+      if (url.searchParams.get("history") === "1") {
+        const partId = url.searchParams.get("partId")?.trim();
+        if (!partId) throw new AppError("VALIDATION_ERROR", "חסר מזהה", 400);
+        return jsonOk({ movements: await listOwnerMovements(owner.doctorId, "DOCTOR_PARTS", partId) });
+      }
+      return jsonOk(await ownerParts(owner));
+    }
     await assertCanView(user);
     const url = new URL(request.url);
     const from = parseDate(url.searchParams.get("from"));
@@ -52,6 +80,22 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await ownerScope(user, request);
+    if (owner) {
+      assertOwnerCanAdjust(owner);
+      if ((request.headers.get("content-type") ?? "").includes("multipart/form-data")) rejectOwnerCatalogEdit();
+      const body = await parseJsonBody<{ kind?: string; id?: string; physicalQuantity?: number; reason?: string }>(request);
+      if (body.kind !== "count" || !body.id) rejectOwnerCatalogEdit();
+      await adjustOwnerStock({
+        owner,
+        module: "DOCTOR_PARTS",
+        itemId: body.id,
+        quantity: body.physicalQuantity ?? Number.NaN,
+        reason: body.reason ?? "ספירת מלאי",
+        userId: user.id,
+      });
+      return jsonOk(await ownerParts(owner));
+    }
     await assertCanManageInventory(user);
     const contentType = request.headers.get("content-type") ?? "";
     if (contentType.includes("multipart/form-data")) {
@@ -116,6 +160,22 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const user = await requireSessionUser();
+    const owner = await ownerScope(user, request);
+    if (owner) {
+      assertOwnerCanAdjust(owner);
+      const body = await parseJsonBody<{ id?: string; name?: string; code?: string; unit?: string; notes?: string; minQuantity?: number | null; quantity?: number; delta?: number; reason?: string }>(request);
+      const catalogEdit = [body.name, body.code, body.unit, body.notes, body.minQuantity].some((value) => value !== undefined);
+      if (!body.id || catalogEdit || (body.delta === undefined && body.quantity === undefined)) rejectOwnerCatalogEdit();
+      await adjustOwnerStock({
+        owner,
+        module: "DOCTOR_PARTS",
+        itemId: body.id,
+        ...(body.delta !== undefined ? { delta: body.delta } : { quantity: body.quantity }),
+        reason: body.reason,
+        userId: user.id,
+      });
+      return jsonOk(await ownerParts(owner));
+    }
     await assertCanManageInventory(user);
     const body = await parseJsonBody<{
       id?: string;
@@ -140,6 +200,7 @@ export async function PATCH(request: Request) {
 export async function DELETE(request: Request) {
   try {
     const user = await requireSessionUser();
+    if (await ownerScope(user, request)) rejectOwnerCatalogEdit();
     await assertCanManageInventory(user);
     const id = new URL(request.url).searchParams.get("id")?.trim();
     if (!id) throw new AppError("VALIDATION_ERROR", "חסר מזהה", 400);

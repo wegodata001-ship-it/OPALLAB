@@ -4,12 +4,13 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import Link from "next/link";
 import { Archive, ChevronDown, ChevronUp, Loader2, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Header } from "@/components/layout/sidebar";
-import { InventoryModule, StockButtons } from "@/components/inventory/InventoryStockTools";
+import { InventoryModule, StockButtons, useScopedHref } from "@/components/inventory/InventoryStockTools";
 import { MediaFace } from "@/components/inventory/InventoryMedia";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/utils";
+import { inventoryFetch } from "@/lib/inventory/inventory-scope";
 
 type HeightNode = {
   id: string;
@@ -47,6 +48,7 @@ type Summary = {
 
 type CatalogResponse = {
   canEdit: boolean;
+  canAdjust?: boolean;
   notice: string | null;
   category: { id: string; name: string };
   summary: Summary;
@@ -74,7 +76,7 @@ async function requestCatalog(input: {
   body?: unknown;
   query?: string;
 }): Promise<CatalogResponse> {
-  const res = await fetch(`/api/inventory/bmma${input.query ?? ""}`, {
+  const res = await inventoryFetch(`/api/inventory/bmma${input.query ?? ""}`, {
     method: input.method,
     credentials: "include",
     headers: input.body ? { "Content-Type": "application/json" } : undefined,
@@ -117,6 +119,8 @@ export function BmmaCatalogScreen() {
   const [models, setModels] = useState<ModelNode[]>([]);
   const [directColors, setDirectColors] = useState<ColorNode[]>([]);
   const [canEdit, setCanEdit] = useState(false);
+  const [canAdjust, setCanAdjust] = useState(false);
+  const backHref = useScopedHref("/inventory/lab");
   const [scopeId, setScopeId] = useState<string>(DIRECT);
   const [colorId, setColorId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -152,6 +156,7 @@ export function BmmaCatalogScreen() {
     setModels(data.models);
     setDirectColors(data.directColors);
     setCanEdit(data.canEdit);
+    setCanAdjust(data.canAdjust ?? data.canEdit);
     if (data.notice) setNotice(data.notice);
   }, []);
 
@@ -287,7 +292,7 @@ export function BmmaCatalogScreen() {
     setMovements([]);
     setHistoryLoading(true);
     try {
-      const res = await fetch(`/api/inventory/bmma?heightId=${encodeURIComponent(height.id)}`, { credentials: "include" });
+      const res = await inventoryFetch(`/api/inventory/bmma?heightId=${encodeURIComponent(height.id)}`, { credentials: "include" });
       const json = (await res.json()) as { success: boolean; data?: { movements: MovementRow[] }; error?: { message?: string } };
       if (!json.success || !json.data) throw new Error(json.error?.message ?? "שגיאה בטעינת ההיסטוריה");
       setMovements(json.data.movements);
@@ -327,7 +332,7 @@ export function BmmaCatalogScreen() {
         actions={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <StockButtons type="BMMA" />
-            <Link href="/inventory/lab" className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">
+            <Link href={backHref} className="text-sm font-medium text-slate-600 underline-offset-4 hover:text-opal-gold-dark hover:underline">
               חזרה למלאי
             </Link>
           </div>
@@ -521,8 +526,7 @@ export function BmmaCatalogScreen() {
                         <Button size="sm" variant="ghost" onClick={() => void openHistory(height)}>
                           היסטוריה
                         </Button>
-                        {canEdit && (
-                          <>
+                        {canAdjust && (
                             <Button
                               size="sm"
                               onClick={() => {
@@ -534,6 +538,9 @@ export function BmmaCatalogScreen() {
                             >
                               עדכן כמות
                             </Button>
+                        )}
+                        {canEdit && (
+                          <>
                             <IconButton label="למעלה" onClick={() => void reorder("height", activeHeights.map((row) => row.id), height.id, -1)}>
                               <ChevronUp className="h-4 w-4" />
                             </IconButton>

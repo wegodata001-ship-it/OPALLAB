@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/errors/app-error";
+import { ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 import { setInventoryBarcode } from "@/lib/inventory/inventory-media";
 import { DRILL_MODELS, DRILL_TYPES } from "@/lib/inventory/inventory-media-shared";
 
@@ -52,7 +53,7 @@ export async function ensureDrillCatalog() {
   }
 }
 
-export async function listDrills() {
+export async function listDrills(stock?: OwnerQuantities) {
   await ensureDrillCatalog();
   const machines = await prisma.drillMachine.findMany({
     orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
@@ -87,9 +88,9 @@ export async function listDrills() {
       bits: type.bits.map((bit) => ({
         id: bit.id,
         label: bit.label,
-        quantity: bit.quantity,
-        updatedAt: bit.updatedAt.toISOString(),
-        updatedByName: bit.movements[0]?.performer.name || bit.updatedBy?.name || "",
+        quantity: ownerQuantity(stock, bit.id, bit.quantity, null),
+        updatedAt: stock ? stock.get(bit.id)?.updatedAt ?? "" : bit.updatedAt.toISOString(),
+        updatedByName: stock ? "" : bit.movements[0]?.performer.name || bit.updatedBy?.name || "",
       })),
     })),
   }));

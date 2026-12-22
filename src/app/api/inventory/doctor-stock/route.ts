@@ -42,6 +42,7 @@ export async function GET(request: Request) {
     }
     const ctx = await resolveDoctorStockContext(user, url.searchParams.get("doctorId"));
     const doctor = { id: ctx.doctorId, name: ctx.doctorName };
+    if (url.searchParams.get("doctor") === "1") return jsonOk({ doctor, canEdit: ctx.canEdit && ctx.scope === "staff" });
     if (url.searchParams.get("summary") === "1") {
       return jsonOk({ doctor, canEdit: ctx.canEdit, summary: await summarizeDoctorStock(ctx.doctorId), names: await hubNames() });
     }

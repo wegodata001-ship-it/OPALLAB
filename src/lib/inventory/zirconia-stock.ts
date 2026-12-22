@@ -1,6 +1,7 @@
 import { Prisma, type ZirconiaStockAction } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { AppError } from "@/lib/errors/app-error";
+import { ownerMinimum, ownerQuantity, type OwnerQuantities } from "@/lib/inventory/owner-quantities";
 
 const NAME_MAX = 80;
 const STOCK_ATTRIBUTE_NAMES = new Set(["צבע", "אורך", "גובה"]);
@@ -67,7 +68,11 @@ function mapHeight(row: { id: string; label: string; quantity: number | null; mi
   return { id: row.id, label: row.label, quantity: row.quantity, minQuantity: row.minQuantity, sortOrder: row.sortOrder };
 }
 
-export async function listZirconiaStock(): Promise<ZirconiaStockModel[]> {
+export async function listZirconiaStock(stock?: OwnerQuantities): Promise<ZirconiaStockModel[]> {
+  const leaf = (row: Parameters<typeof mapHeight>[0]) => {
+    const node = mapHeight(row);
+    return { ...node, quantity: ownerQuantity(stock, node.id, node.quantity, null), minQuantity: ownerMinimum(stock, node.id, node.minQuantity, null) };
+  };
   const models = await prisma.zirconiaModel.findMany({
     orderBy: { sortOrder: "asc" },
     include: {
@@ -108,16 +113,16 @@ export async function listZirconiaStock(): Promise<ZirconiaStockModel[]> {
           id: color.id,
           name: color.name,
           sortOrder: color.sortOrder,
-          heights: color.heights.map(mapHeight),
+          heights: color.heights.map(leaf),
         })),
       })),
       legacyColors: model.colors.map((color) => ({
         id: color.id,
         name: color.name,
         sortOrder: color.sortOrder,
-        heights: color.heights.map(mapHeight),
+        heights: color.heights.map(leaf),
       })),
-      legacyHeights: model.heights.map(mapHeight),
+      legacyHeights: model.heights.map(leaf),
       legacyAttributes: model.attributes
         .filter((attribute) => !STOCK_ATTRIBUTE_NAMES.has(attribute.name) && !promoted.has(attribute.id))
         .map((attribute) => ({ id: attribute.id, name: attribute.name })),
