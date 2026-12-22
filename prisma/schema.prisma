@@ -289,6 +289,7 @@ model User {
   courier            Courier?
   shipmentArrivals   Shipment[]           @relation("ShipmentArrivedBy")
   shipmentDeliveries Shipment[]           @relation("ShipmentDeliveredBy")
+  shipmentDeliveryApprovals Shipment[]    @relation("ShipmentDeliveryApprovedBy")
   productionSelections OrderProductionSelection[] @relation("ProductionSelectionRecordedBy")
   assignedOrders     Order[]              @relation("AssignedDesigner")
   processingOrders   Order[]              @relation("ProcessingEmployee")
@@ -375,6 +376,7 @@ model Doctor {
   orders   Order[]
   payments Payment[]
   financeIncomes FinanceIncome[]
+  billingDocuments OrderBillingDocument[]
   calendarEvents CalendarEvent[]
   prices   DoctorPrice[]
 
@@ -490,6 +492,7 @@ model Order {
   doctorPartMovements DoctorPartMovement[]
   payments           Payment[]
   financeIncomes     FinanceIncome[]
+  billingDocument    OrderBillingDocument?
   calendarEvents     CalendarEvent[]
   materialUses       ProductionMaterialUse[]
   productionSelections OrderProductionSelection[]
@@ -1386,6 +1389,9 @@ model Shipment {
   deliveryNotes         String?
   deliveryLatitude      Float?
   deliveryLongitude     Float?
+  /// Manager approval of the courier's delivery — only this moves the order to DELIVERED and to billing.
+  deliveryApprovedAt       DateTime?
+  deliveryApprovedByUserId String?
   notes        String?
   createdAt    DateTime  @default(now())
   /// Optional recipient signature PNG in Storage
@@ -1402,11 +1408,67 @@ model Shipment {
   courier   Courier? @relation(fields: [courierId], references: [id], onDelete: SetNull)
   arrivedBy User?    @relation("ShipmentArrivedBy", fields: [arrivedByUserId], references: [id], onDelete: SetNull)
   deliveredBy User?  @relation("ShipmentDeliveredBy", fields: [deliveredByUserId], references: [id], onDelete: SetNull)
+  deliveryApprovedBy User? @relation("ShipmentDeliveryApprovedBy", fields: [deliveryApprovedByUserId], references: [id], onDelete: SetNull)
 
   @@index([deliveryNote])
   @@index([courierId])
   @@index([deliveredAt])
   @@index([arrivedAt])
+  @@index([deliveryApprovedAt])
+}
+
+enum BillingDocumentType {
+  TAX_INVOICE
+  TAX_INVOICE_RECEIPT
+}
+
+enum BillingPaymentStatus {
+  AWAITING_PAYMENT
+  PAID
+}
+
+/// Tracking only. The lab has no legal invoicing provider connected — documents are issued externally.
+enum BillingIssueStatus {
+  NOT_ISSUED
+  ISSUED_EXTERNALLY
+}
+
+/// One billing record per delivered order (after manager approval). Receipts are written to the doctor
+/// ledger as a single Payment (ledgerPaymentId) — the finance report reads them from there, never twice.
+model OrderBillingDocument {
+  id                String               @id @default(cuid())
+  orderId           String               @unique
+  shipmentId        String?
+  doctorId          String?
+  documentType      BillingDocumentType
+  amount            Float
+  documentDate      DateTime
+  /// Expected / actual method. NULL = "טרם שולם".
+  paymentMethod     FinancePaymentMethod?
+  paymentStatus     BillingPaymentStatus @default(AWAITING_PAYMENT)
+  paidAt            DateTime?
+  paymentConfirmedByUserId String?
+  ledgerPaymentId   String?              @unique
+  notes             String?
+  issueStatus       BillingIssueStatus   @default(NOT_ISSUED)
+  externalDocNumber String?
+  issuedAt          DateTime?
+  status            FinanceEntryStatus   @default(ACTIVE)
+  cancelledAt       DateTime?
+  cancelledByUserId String?
+  cancelReason      String?
+  createdByUserId   String
+  updatedByUserId   String?
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  order         Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  doctor        Doctor?  @relation(fields: [doctorId], references: [id], onDelete: SetNull)
+  ledgerPayment Payment? @relation(fields: [ledgerPaymentId], references: [id], onDelete: SetNull)
+
+  @@index([status, documentDate])
+  @@index([paymentStatus])
+  @@index([doctorId])
 }
 
 enum FinanceEntryStatus {
@@ -1508,6 +1570,7 @@ model Payment {
   doctor   Doctor? @relation(fields: [doctorId], references: [id])
   employee User?   @relation("EmployeePayments", fields: [employeeId], references: [id])
   order    Order?  @relation(fields: [orderId], references: [id])
+  billingDocument OrderBillingDocument?
 
   @@index([doctorId, createdAt])
   @@index([employeeId, createdAt])

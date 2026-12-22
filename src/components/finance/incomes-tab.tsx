@@ -18,6 +18,7 @@ import {
   type LedgerReceiptRow,
 } from "@/lib/finance/finance-shared";
 import type { DateRange } from "@/lib/types";
+import { BillingSection } from "@/components/finance/billing-section";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import {
   CancelledTag,
@@ -181,6 +182,8 @@ export function IncomesTab({ canModify }: { canModify: (createdByUserId: string)
           {error && <p className="text-sm text-red-600">{error}</p>}
         </CardContent>
       </Card>
+
+      <BillingSection range={range} status={status} onLedgerChanged={() => void load()} />
 
       <Card>
         <CardHeader>

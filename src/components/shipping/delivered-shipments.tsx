@@ -2,7 +2,12 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { Camera, ExternalLink, MapPin, PackageCheck, Search } from "lucide-react";
+import { BadgeCheck, Camera, ExternalLink, MapPin, PackageCheck, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { BillingDialog } from "@/components/finance/billing-dialog";
+import { apiPost } from "@/lib/api/client";
+import { canApproveDeliveries } from "@/lib/permissions";
+import { useApp } from "@/providers/AppProvider";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
@@ -31,6 +36,7 @@ type Proof = { title: string; url: string | null; when: Date | null | undefined;
 const STATE_STYLE: Record<ShipmentDeliveryState, string> = {
   IN_TRANSIT: "bg-amber-100 text-amber-800",
   ARRIVED: "bg-sky-100 text-sky-800",
+  PENDING_APPROVAL: "bg-orange-100 text-orange-800",
   DELIVERED: "bg-emerald-100 text-emerald-800",
 };
 
@@ -42,13 +48,21 @@ export function DeliveredShipments({
   shipments,
   orders,
   couriers,
+  onChanged,
 }: {
   shipments: Shipment[];
   orders: OrderWithRelations[];
   couriers: Courier[];
+  onChanged?: () => void;
 }) {
+  const { currentUser } = useApp();
+  const canApprove = currentUser ? canApproveDeliveries(currentUser) : false;
+  const [approveTarget, setApproveTarget] = useState<Row | null>(null);
+  const [approving, setApproving] = useState(false);
+  const [approveError, setApproveError] = useState<string | null>(null);
+  const [billingOrderId, setBillingOrderId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [stateFilter, setStateFilter] = useState<"ALL" | "DELIVERED" | "ARRIVED">("ALL");
+  const [stateFilter, setStateFilter] = useState<"ALL" | ShipmentDeliveryState>("ALL");
   const [doctorFilter, setDoctorFilter] = useState("");
   const [courierFilter, setCourierFilter] = useState("");
   const [dateRange, setDateRange] = useState<DateRange>({ from: null, to: null });
@@ -65,6 +79,7 @@ export function DeliveredShipments({
       const state = shipmentDeliveryState({
         arrivedAt: shipment.arrivedAt,
         deliveredAt: shipment.deliveredAt,
+        deliveryApprovedAt: shipment.deliveryApprovedAt,
         orderStatus: order.status,
       });
       out.push({
@@ -102,6 +117,24 @@ export function DeliveredShipments({
   );
   const deliveredCount = rows.filter((r) => r.state === "DELIVERED").length;
   const arrivedCount = rows.filter((r) => r.state === "ARRIVED").length;
+  const pendingCount = rows.filter((r) => r.state === "PENDING_APPROVAL").length;
+
+  const approve = async () => {
+    if (!approveTarget) return;
+    setApproving(true);
+    setApproveError(null);
+    try {
+      await apiPost(`/api/shipping/shipments/${approveTarget.shipment.id}/approve-delivery`);
+      const orderId = approveTarget.order.id;
+      setApproveTarget(null);
+      onChanged?.();
+      setBillingOrderId(orderId);
+    } catch (e) {
+      setApproveError(e instanceof Error ? e.message : "האישור נכשל");
+    } finally {
+      setApproving(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -109,7 +142,8 @@ export function DeliveredShipments({
         {(
           [
             ["ALL", `הכל (${rows.length})`],
-            ["DELIVERED", `נמסרו (${deliveredCount})`],
+            ["PENDING_APPROVAL", `ממתינים לאישור מנהל (${pendingCount})`],
+            ["DELIVERED", `נמסרו ואושרו (${deliveredCount})`],
             ["ARRIVED", `הגיעו ליעד — ממתינים לאישור מסירה (${arrivedCount})`],
           ] as const
         ).map(([key, label]) => (
@@ -237,6 +271,12 @@ export function DeliveredShipments({
                         תמונת מסירה
                       </button>
                     )}
+                    {r.state === "PENDING_APPROVAL" && canApprove && (
+                      <Button size="sm" onClick={() => { setApproveError(null); setApproveTarget(r); }}>
+                        <BadgeCheck className="h-3.5 w-3.5" />
+                        אישור מנהל
+                      </Button>
+                    )}
                     <Link
                       href={`/orders/${r.order.id}`}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
@@ -277,6 +317,69 @@ export function DeliveredShipments({
           </div>
         )}
       </Modal>
+
+      <Modal
+        open={Boolean(approveTarget)}
+        onClose={() => setApproveTarget(null)}
+        title={`אישור מנהל למסירה · ${approveTarget?.order.serialNumber ?? ""}`}
+        className="max-w-md"
+      >
+        {approveTarget && (
+          <div className="space-y-3 text-sm">
+            {approveTarget.shipment.deliveryPhotoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={approveTarget.shipment.deliveryPhotoUrl}
+                alt="תמונת מסירה"
+                className="max-h-[45vh] w-full rounded-lg object-contain"
+              />
+            ) : (
+              <p className="text-slate-400">אין תמונת מסירה זמינה</p>
+            )}
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-50 p-3">
+              <span className="text-slate-500">רופא</span>
+              <span>{approveTarget.doctorName}</span>
+              <span className="text-slate-500">שליח</span>
+              <span>{approveTarget.courierName}</span>
+              <span className="text-slate-500">זמן מסירה</span>
+              <span>{formatDateTime(approveTarget.shipment.deliveredAt)}</span>
+              <span className="text-slate-500">שם המקבל</span>
+              <span>{approveTarget.shipment.deliveryRecipientName || "—"}</span>
+              {approveTarget.shipment.deliveryNotes && (
+                <>
+                  <span className="text-slate-500">הערות</span>
+                  <span>{approveTarget.shipment.deliveryNotes}</span>
+                </>
+              )}
+              {approveTarget.shipment.deliveryLatitude != null && approveTarget.shipment.deliveryLongitude != null && (
+                <a
+                  className="col-span-2 inline-flex items-center gap-1 text-sky-700 underline"
+                  href={`https://www.google.com/maps?q=${approveTarget.shipment.deliveryLatitude},${approveTarget.shipment.deliveryLongitude}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <MapPin className="h-3.5 w-3.5" />
+                  מיקום בעת המסירה
+                </a>
+              )}
+            </div>
+            <p className="text-xs text-slate-500">
+              לאחר האישור ההזמנה תסומן &quot;נמסר&quot; ותעבור לרישום חיוב באזור כספים ← הכנסות.
+            </p>
+            {approveError && <p className="text-red-600">{approveError}</p>}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setApproveTarget(null)}>
+                סגור
+              </Button>
+              <Button disabled={approving} onClick={() => void approve()}>
+                {approving ? "מאשר…" : "אישור מנהל"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <BillingDialog orderId={billingOrderId} onClose={() => setBillingOrderId(null)} onSaved={onChanged} />
     </div>
   );
 }

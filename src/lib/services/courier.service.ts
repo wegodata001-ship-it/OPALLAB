@@ -63,6 +63,7 @@ export async function listCourierShipments(user: Pick<User, "id">): Promise<{ co
       deliveryNote: true,
       shippedAt: true,
       deliveredAt: true,
+      deliveryApprovedAt: true,
       notes: true,
       arrivedAt: true,
       arrivalPhotoPath: true,
@@ -88,6 +89,7 @@ export async function listCourierShipments(user: Pick<User, "id">): Promise<{ co
       status: shipmentDeliveryState({
         arrivedAt: row.arrivedAt,
         deliveredAt: row.deliveredAt,
+        deliveryApprovedAt: row.deliveryApprovedAt,
         orderStatus: row.order.status,
       }),
       destination: {
@@ -182,7 +184,8 @@ export async function markShipmentArrived(
 
 /**
  * "אישור מסירה": explicit courier confirmation that the order was handed over.
- * Allowed only after "הגעתי ליעד". Sets deliveredAt and moves SHIPPED → DELIVERED (no billing effect).
+ * Allowed only after "הגעתי ליעד". Records the handover (deliveredAt) only — the order stays SHIPPED
+ * ("ממתין לאישור מנהל") until a manager approves it in approveShipmentDelivery.
  */
 export async function confirmShipmentDelivered(
   user: Pick<User, "id">,
@@ -241,20 +244,6 @@ export async function confirmShipmentDelivered(
       });
       if (updated.count === 0) {
         throw new AppError("VALIDATION_ERROR", "המסירה כבר אושרה למשלוח זה", 409);
-      }
-      const moved = await tx.order.updateMany({
-        where: { id: shipment.orderId, status: "SHIPPED" },
-        data: { status: "DELIVERED", updatedAt: deliveredAt },
-      });
-      if (moved.count > 0) {
-        await tx.orderStatusHistory.create({
-          data: {
-            orderId: shipment.orderId,
-            status: "DELIVERED",
-            changedBy: user.id,
-            notes: `נמסר ע״י שליח · ${shipment.deliveryNote}`,
-          },
-        });
       }
     });
   } catch (error) {

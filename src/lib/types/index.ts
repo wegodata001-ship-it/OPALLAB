@@ -456,6 +456,8 @@ export interface Shipment {
   deliveryNotes?: string | null;
   deliveryLatitude?: number | null;
   deliveryLongitude?: number | null;
+  deliveryApprovedAt?: Date | null;
+  deliveryApprovedByUserId?: string | null;
   notes?: string | null;
   createdAt: Date;
   recipientSignaturePath?: string | null;

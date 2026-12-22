@@ -95,6 +95,16 @@ export function canManageFinanceSettings(user: Pick<User, "role" | "roles">): bo
   return canDeleteOrdersRole(user);
 }
 
+/** ADMIN / OWNER only — "אישור מנהל" of a courier's delivery (moves the order to billing). */
+export function canApproveDeliveries(user: Pick<User, "role" | "roles">): boolean {
+  return canDeleteOrdersRole(user);
+}
+
+/** ADMIN / OWNER only — billing documents and payment confirmation. */
+export function canManageBillingDocuments(user: Pick<User, "role" | "roles">): boolean {
+  return canDeleteOrdersRole(user);
+}
+
 /** @deprecated use canAccessModule */
 export function canAccess(role: UserRole, module: AppModule): boolean {
   return ROLE_MODULES[role]?.includes(module) ?? false;
