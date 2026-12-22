@@ -3,9 +3,10 @@ import { AppError } from "@/lib/errors/app-error";
 import { writeAuditLog } from "@/lib/audit-log";
 import { assertPasswordPolicy } from "@/lib/auth/password-policy";
 import { hashPassword, mapCourier } from "@/lib/mappers/prisma-to-app";
-import { getSignedUrl, uploadFile } from "@/lib/supabase/storage";
+import { deleteFile, getSignedUrl, uploadFile } from "@/lib/supabase/storage";
 import { STORAGE_BUCKETS } from "@/lib/supabase/admin";
 import { matchCourierId } from "@/lib/shipping/courier-match";
+import { shipmentDeliveryState, type ShipmentDeliveryState } from "@/lib/shipping/delivery-state";
 import type { Courier, User } from "@/lib/types";
 
 /** Stable courier link for a new shipment: explicit id, else unique name+phone match, else null. */
@@ -30,7 +31,7 @@ export type CourierShipmentView = {
   orderSerial: string;
   shippedAt: Date | null;
   deliveredAt: Date | null;
-  status: "IN_TRANSIT" | "ARRIVED" | "DELIVERED";
+  status: ShipmentDeliveryState;
   destination: {
     doctorName: string | null;
     clinic: string | null;
@@ -40,6 +41,8 @@ export type CourierShipmentView = {
   notes: string | null;
   arrivedAt: Date | null;
   arrivalPhotoUrl: string | null;
+  deliveryPhotoUrl: string | null;
+  deliveryRecipientName: string | null;
 };
 
 export async function listCourierShipments(user: Pick<User, "id">): Promise<{ courier: Courier | null; shipments: CourierShipmentView[] }> {
@@ -51,7 +54,7 @@ export async function listCourierShipments(user: Pick<User, "id">): Promise<{ co
     where: {
       courierId: courier.id,
       order: { status: { notIn: ["DRAFT", "DELETED", "CANCELLED"] } },
-      OR: [{ arrivedAt: null }, { arrivedAt: { gte: since } }],
+      OR: [{ arrivedAt: null }, { arrivedAt: { gte: since } }, { deliveredAt: { gte: since } }],
     },
     orderBy: [{ shippedAt: "desc" }, { createdAt: "desc" }],
     take: 200,
@@ -63,6 +66,8 @@ export async function listCourierShipments(user: Pick<User, "id">): Promise<{ co
       notes: true,
       arrivedAt: true,
       arrivalPhotoPath: true,
+      deliveryPhotoPath: true,
+      deliveryRecipientName: true,
       order: {
         select: {
           serialNumber: true,
@@ -80,7 +85,11 @@ export async function listCourierShipments(user: Pick<User, "id">): Promise<{ co
       orderSerial: row.order.serialNumber,
       shippedAt: row.shippedAt,
       deliveredAt: row.deliveredAt,
-      status: row.order.status === "DELIVERED" || row.deliveredAt ? "DELIVERED" : row.arrivedAt ? "ARRIVED" : "IN_TRANSIT",
+      status: shipmentDeliveryState({
+        arrivedAt: row.arrivedAt,
+        deliveredAt: row.deliveredAt,
+        orderStatus: row.order.status,
+      }),
       destination: {
         doctorName: row.order.doctor?.name ?? null,
         clinic: row.order.doctor?.clinic ?? null,
@@ -92,6 +101,10 @@ export async function listCourierShipments(user: Pick<User, "id">): Promise<{ co
       arrivalPhotoUrl: row.arrivalPhotoPath
         ? await getSignedUrl(STORAGE_BUCKETS.ORDER_FILES, row.arrivalPhotoPath).catch(() => null)
         : null,
+      deliveryPhotoUrl: row.deliveryPhotoPath
+        ? await getSignedUrl(STORAGE_BUCKETS.ORDER_FILES, row.deliveryPhotoPath).catch(() => null)
+        : null,
+      deliveryRecipientName: row.deliveryRecipientName,
     })),
   );
   return { courier: mapCourier(courier), shipments };
@@ -165,6 +178,104 @@ export async function markShipmentArrived(
   }).catch(() => undefined);
 
   return { arrivedAt };
+}
+
+/**
+ * "אישור מסירה": explicit courier confirmation that the order was handed over.
+ * Allowed only after "הגעתי ליעד". Sets deliveredAt and moves SHIPPED → DELIVERED (no billing effect).
+ */
+export async function confirmShipmentDelivered(
+  user: Pick<User, "id">,
+  input: {
+    shipmentId: string;
+    photo: { buffer: Buffer; mimeType: string; fileName: string };
+    recipientName?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    notes?: string | null;
+  },
+): Promise<{ deliveredAt: Date }> {
+  const courier = await getCourierForUser(user);
+  if (!courier || !courier.isActive) throw new AppError("FORBIDDEN", "חשבון השליח אינו פעיל", 403);
+
+  const shipment = await prisma.shipment.findUnique({
+    where: { id: input.shipmentId },
+    select: { id: true, courierId: true, arrivedAt: true, deliveredAt: true, deliveryNote: true, orderId: true },
+  });
+  if (!shipment || shipment.courierId !== courier.id) {
+    throw new AppError("NOT_FOUND", "המשלוח לא נמצא", 404);
+  }
+  if (!shipment.arrivedAt) {
+    throw new AppError("VALIDATION_ERROR", "יש לאשר קודם הגעה ליעד", 409);
+  }
+  if (shipment.deliveredAt) {
+    throw new AppError("VALIDATION_ERROR", "המסירה כבר אושרה למשלוח זה", 409);
+  }
+  if (!input.photo.mimeType.startsWith("image/")) {
+    throw new AppError("VALIDATION_ERROR", "יש לצרף תמונה", 400);
+  }
+  if (input.photo.buffer.byteLength === 0 || input.photo.buffer.byteLength > MAX_ARRIVAL_PHOTO_BYTES) {
+    throw new AppError("VALIDATION_ERROR", "גודל התמונה חייב להיות עד 10MB", 400);
+  }
+
+  const lat = Number.isFinite(input.latitude) ? Number(input.latitude) : null;
+  const lng = Number.isFinite(input.longitude) ? Number(input.longitude) : null;
+  const ext = (input.photo.mimeType.split("/")[1] || "jpg").replace(/[^a-z0-9]/gi, "").slice(0, 5) || "jpg";
+  const deliveredAt = new Date();
+  const path = `Couriers/${shipment.id}/delivery-${deliveredAt.getTime()}.${ext}`;
+  await uploadFile(STORAGE_BUCKETS.ORDER_FILES, path, input.photo.buffer, input.photo.mimeType);
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      const updated = await tx.shipment.updateMany({
+        where: { id: shipment.id, courierId: courier.id, arrivedAt: { not: null }, deliveredAt: null },
+        data: {
+          deliveredAt,
+          deliveredByUserId: user.id,
+          deliveryPhotoPath: path,
+          deliveryRecipientName: input.recipientName?.trim().slice(0, 120) || null,
+          deliveryNotes: input.notes?.trim().slice(0, 500) || null,
+          deliveryLatitude: lat,
+          deliveryLongitude: lng,
+        },
+      });
+      if (updated.count === 0) {
+        throw new AppError("VALIDATION_ERROR", "המסירה כבר אושרה למשלוח זה", 409);
+      }
+      const moved = await tx.order.updateMany({
+        where: { id: shipment.orderId, status: "SHIPPED" },
+        data: { status: "DELIVERED", updatedAt: deliveredAt },
+      });
+      if (moved.count > 0) {
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId: shipment.orderId,
+            status: "DELIVERED",
+            changedBy: user.id,
+            notes: `נמסר ע״י שליח · ${shipment.deliveryNote}`,
+          },
+        });
+      }
+    });
+  } catch (error) {
+    await deleteFile(STORAGE_BUCKETS.ORDER_FILES, path).catch(() => undefined);
+    throw error;
+  }
+
+  await writeAuditLog({
+    userId: user.id,
+    action: "SHIPMENT_COURIER_DELIVERED",
+    entityType: "Shipment",
+    entityId: shipment.id,
+    details: {
+      courierId: courier.id,
+      deliveryNote: shipment.deliveryNote,
+      hasLocation: lat != null && lng != null,
+      hasRecipientName: Boolean(input.recipientName?.trim()),
+    },
+  }).catch(() => undefined);
+
+  return { deliveredAt };
 }
 
 /** Admin: link an existing shipment to a courier record (stable id). Names on the shipment are kept. */

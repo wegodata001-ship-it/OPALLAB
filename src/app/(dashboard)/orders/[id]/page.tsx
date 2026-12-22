@@ -18,7 +18,7 @@ import { OrderFilesSection } from "@/components/orders/order-files-section";
 import { TelegramOrderButton } from "@/components/orders/telegram-order-button";
 import { ExportActions } from "@/components/shared/export-actions";
 import { OrderHistoryButton } from "@/components/orders/order-history-modal";
-import { formatDate, formatCurrency } from "@/lib/utils";
+import { cn, formatDate, formatCurrency } from "@/lib/utils";
 import { canEditOrders, canDeleteOrders, canEditOrderFinalPrice } from "@/lib/permissions";
 import { catalogLabel, CATALOG_CATEGORY_LABELS } from "@/lib/orders/order-catalog";
 import {
@@ -122,6 +122,34 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
         <PricePendingBadge order={order} className="text-sm px-3 py-1" />
       </div>
 
+      <Card
+        className={cn(
+          "mb-6 border-2",
+          isOrderPricePending(order) ? "border-amber-300 bg-amber-50/40" : "border-opal-gold/40",
+        )}
+      >
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div>
+            <p className="text-xs font-medium text-slate-500">מחיר הזמנה ₪</p>
+            {order.totalPrice != null ? (
+              <p className="text-3xl font-bold tabular-nums text-opal-gold-dark">{formatCurrency(order.totalPrice)}</p>
+            ) : order.otherWorkKind === "REWORK_FREE" ? (
+              <p className="text-xl font-semibold text-slate-600">עבודה חוזרת — ללא חיוב</p>
+            ) : (
+              <p className="text-2xl font-bold text-amber-700">{PRICE_PENDING_LABEL}</p>
+            )}
+            {order.calculatedPrice != null && order.totalPrice !== order.calculatedPrice && (
+              <p className="text-xs text-slate-500">מחיר ממחירון: {formatCurrency(order.calculatedPrice)}</p>
+            )}
+          </div>
+          {canEditPrice && !editing && (
+            <Button variant={order.totalPrice == null ? "default" : "outline"} size="sm" onClick={() => setEditing(true)}>
+              {order.totalPrice == null ? "הזן מחיר" : "שנה מחיר"}
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
       <Card className="mb-6">
         <CardContent className="p-4"><WorkflowTracker currentStatus={order.status} /></CardContent>
       </Card>
@@ -161,7 +189,7 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
             <span className="text-slate-500">צבע</span><span>{order.shade || "—"}</span>
             <span className="text-slate-500">כניסה</span><span>{formatDate(order.entryDate)}</span>
             <span className="text-slate-500">יעד</span><span>{formatDate(order.completionDate)}</span>
-            <span className="text-slate-500">מחיר</span>
+            <span className="text-slate-500">מחיר הזמנה ₪</span>
             <span className="font-semibold text-opal-gold-dark">
               {order.totalPrice != null ? (
                 formatCurrency(order.totalPrice)

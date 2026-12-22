@@ -16,6 +16,7 @@ import { canEditOrderFinalPrice, canManageOrderCatalog } from "@/lib/permissions
 import { useApp } from "@/providers/AppProvider";
 import type { OrderPriceLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { PricePendingBadge } from "@/components/orders/price-pending-badge";
 
 interface OrderPricePanelProps {
   pricing: OrderPricingFormState;
@@ -64,10 +65,10 @@ function FinalPriceInput({
   onChange: (v: number | null) => void;
 }) {
   if (!canEdit) {
-    return (
-      <span className="font-semibold tabular-nums text-opal-gold-dark">
-        {value != null ? formatCurrency(value) : "—"}
-      </span>
+    return value != null ? (
+      <span className="font-semibold tabular-nums text-opal-gold-dark">{formatCurrency(value)}</span>
+    ) : (
+      <PricePendingBadge order={{ totalPrice: null }} />
     );
   }
   return (
@@ -95,32 +96,46 @@ function FinalPriceInput({
   );
 }
 
+/** The single order price field ("מחיר הזמנה ₪") — same value as Order.totalPrice. */
 function ManualFinalPriceRow({
   withDivider,
   manualOnly,
   canEdit,
   value,
   onChange,
+  bookPrice,
 }: {
   withDivider: boolean;
   manualOnly: boolean;
   canEdit: boolean;
   value: number | null;
   onChange: (v: number | null) => void;
+  bookPrice?: number | null;
 }) {
   return (
-    <div className={cn("space-y-1", withDivider && "border-t border-slate-200 pt-2")}>
-      <div className="flex justify-between gap-3 items-center">
-        <Label htmlFor={canEdit ? "order-final-price" : undefined} className="mb-0 font-semibold text-slate-800">
-          {manualOnly ? "מחיר סופי (ידני)" : "מחיר סופי"}
-        </Label>
-        <FinalPriceInput id="order-final-price" canEdit={canEdit} value={value} onChange={onChange} />
+    <div className={cn(withDivider && "border-t border-slate-200 pt-2")}>
+      <div className="space-y-1 rounded-lg border border-opal-gold/40 bg-white px-3 py-2">
+        <div className="flex justify-between gap-3 items-center">
+          <Label htmlFor={canEdit ? "order-final-price" : undefined} className="mb-0 font-bold text-slate-900">
+            מחיר הזמנה ₪
+          </Label>
+          <FinalPriceInput id="order-final-price" canEdit={canEdit} value={value} onChange={onChange} />
+        </div>
+        {bookPrice != null && !manualOnly ? (
+          <p className="text-xs text-slate-500">
+            מחיר ממחירון: {formatCurrency(bookPrice)}
+            {canEdit ? " · ניתן לשנות ידנית" : ""}
+          </p>
+        ) : (
+          <p className="text-xs text-slate-500">
+            {value == null
+              ? canEdit
+                ? "אין מחיר במחירון — ניתן להזין מחיר ידני. ללא מחיר ההזמנה תסומן \"ממתין לתמחור\" ולא תחויב בכרטסת."
+                : "אין מחיר במחירון — המחיר יוזן ע״י מנהל."
+              : "מחיר שהוזן ידנית"}
+          </p>
+        )}
       </div>
-      {manualOnly && canEdit && value == null && (
-        <p className="text-xs text-slate-500">
-          אין מחיר מחושב מהמחירון — ההזמנה תסומן &quot;ממתין לתמחור&quot; ולא תחויב בכרטסת עד שיוזן מחיר.
-        </p>
-      )}
     </div>
   );
 }
@@ -302,20 +317,13 @@ export function OrderPricePanel({
           {notesDisplay?.trim() && (
             <p className="text-slate-600 whitespace-pre-wrap">{notesDisplay}</p>
           )}
-          <div className="flex justify-between gap-3 items-center">
-            <span className="text-slate-600">מחיר</span>
-            <FinalPriceInput
-              canEdit={finalEditable}
-              value={finalPrice}
-              onChange={onFinalChange}
-            />
-          </div>
-          <div className="flex justify-between border-t border-slate-200 pt-2 font-semibold">
-            <span>סה״כ</span>
-            <span className="tabular-nums text-opal-gold-dark">
-              {finalPrice != null ? formatCurrency(finalPrice) : "—"}
-            </span>
-          </div>
+          <ManualFinalPriceRow
+            withDivider={false}
+            manualOnly
+            canEdit={finalEditable}
+            value={finalPrice}
+            onChange={onFinalChange}
+          />
         </div>
       )}
 
@@ -337,20 +345,14 @@ export function OrderPricePanel({
             <span className="text-slate-600">לסתות שנבחרו</span>
             <span className="tabular-nums font-medium">{jawCount}</span>
           </div>
-          <div className="flex justify-between gap-3">
-            <span className="text-slate-600">מחיר מחושב</span>
-            <span className="tabular-nums font-medium">
-              {calculated != null ? formatCurrency(calculated) : "—"}
-            </span>
-          </div>
-          <div className="flex justify-between gap-3 items-center border-t border-slate-200 pt-2">
-            <span className="font-semibold">מחיר סופי</span>
-            <FinalPriceInput
-              canEdit={finalEditable}
-              value={finalPrice}
-              onChange={onFinalChange}
-            />
-          </div>
+          <ManualFinalPriceRow
+            withDivider
+            manualOnly={calculated == null}
+            canEdit={finalEditable}
+            value={finalPrice}
+            onChange={onFinalChange}
+            bookPrice={calculated}
+          />
           {manuallyEdited &&
             calculated != null &&
             finalPrice != null &&
@@ -377,7 +379,7 @@ export function OrderPricePanel({
                 <span className="tabular-nums font-medium">{quantity}</span>
               </div>
               <div className="flex justify-between gap-3">
-                <span className="text-slate-600">מחיר מחושב</span>
+                <span className="text-slate-600">מחיר ממחירון</span>
                 <span className="tabular-nums font-medium">
                   {calculated != null ? formatCurrency(calculated) : "—"}
                 </span>
@@ -396,7 +398,7 @@ export function OrderPricePanel({
                 </li>
               ))}
               <li className="flex justify-between gap-3 border-t border-slate-200 pt-2">
-                <span className="text-slate-600">מחיר מחושב</span>
+                <span className="text-slate-600">מחיר ממחירון</span>
                 <span className="tabular-nums font-medium">
                   {calculated != null ? formatCurrency(calculated) : "—"}
                 </span>
@@ -405,10 +407,11 @@ export function OrderPricePanel({
           )}
           <ManualFinalPriceRow
             withDivider={lines.length > 0}
-            manualOnly={lines.length === 0}
+            manualOnly={lines.length === 0 || calculated == null}
             canEdit={finalEditable}
             value={finalPrice}
             onChange={onFinalChange}
+            bookPrice={calculated}
           />
           {manuallyEdited &&
             calculated != null &&
@@ -421,7 +424,7 @@ export function OrderPricePanel({
         </div>
       )}
 
-      {displayMode === "EMPTY" && (finalEditable || finalPrice != null) && (
+      {displayMode === "EMPTY" && (
         <div className="text-sm">
           <ManualFinalPriceRow
             withDivider={false}

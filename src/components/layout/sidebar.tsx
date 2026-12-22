@@ -19,6 +19,7 @@ import {
   CalendarDays,
   Trash2,
   Calendar,
+  Landmark,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/providers/AppProvider";
@@ -47,6 +48,7 @@ const navItems: NavItem[] = [
   { href: "/attendance-management", label: "ניהול נוכחות", icon: ClipboardClock, module: "attendance-management" },
   { href: "/inventory", label: "מלאי", icon: Package, module: "inventory" },
   { href: "/accounts", label: "כרטסות", icon: Wallet, module: "accounts" },
+  { href: "/finance", label: "כספים — הכנסות והוצאות", icon: Landmark, module: "finance" },
   { href: "/shipping", label: "אריזה ושילוח", icon: Truck, module: "shipping" },
   { href: "/portal", label: "פורטל רופא", icon: Stethoscope, module: "portal" },
   { href: "/settings", label: "הגדרות", icon: Settings, module: "settings" },

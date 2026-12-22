@@ -24,6 +24,7 @@ const PATH_MODULE: Record<string, AppModule> = {
   "/attendance-management": "attendance-management",
   "/assistant": "assistant-attendance",
   "/courier": "courier",
+  "/finance": "finance",
   // Legacy URLs redirect into attendance-management
   "/trusted-devices": "attendance-management",
   "/system": "attendance-management",

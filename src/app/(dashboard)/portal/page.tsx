@@ -22,7 +22,30 @@ import {
   TRANSACTION_TYPE_LABELS,
 } from "@/lib/constants/labels";
 import { catalogLabel } from "@/lib/orders/order-catalog";
+import { SHIPMENT_DELIVERY_STATE_LABELS, shipmentDeliveryState } from "@/lib/shipping/delivery-state";
+import type { OrderWithRelations } from "@/lib/types";
 import { Stethoscope, CreditCard, Package, ChevronDown, ChevronUp, Plus, Search } from "lucide-react";
+
+function DoctorDeliveryState({ order }: { order: OrderWithRelations }) {
+  const state = shipmentDeliveryState({
+    arrivedAt: order.shipment?.arrivedAt,
+    deliveredAt: order.shipment?.deliveredAt,
+    orderStatus: order.status,
+  });
+  if (state === "IN_TRANSIT") return <StatusBadge status={order.status} />;
+  const when = state === "DELIVERED" ? order.shipment?.deliveredAt : order.shipment?.arrivedAt;
+  return (
+    <span
+      className={cn(
+        "rounded-full px-2.5 py-0.5 text-xs font-semibold",
+        state === "DELIVERED" ? "bg-emerald-100 text-emerald-800" : "bg-sky-100 text-sky-800",
+      )}
+    >
+      {SHIPMENT_DELIVERY_STATE_LABELS[state]}
+      {when ? ` · ${formatDate(when)}` : ""}
+    </span>
+  );
+}
 
 export default function DoctorPortalPage() {
   const { currentUser, getDoctorForUser, getOrdersByDoctor, payments, orderCatalog } = useApp();
@@ -241,7 +264,7 @@ export default function DoctorPortalPage() {
                         <span className="text-xs text-slate-400"> · נשלח {formatDate(o.shipment.shippedAt)}</span>
                       ) : null}
                     </span>
-                    <StatusBadge status={o.status} />
+                    <DoctorDeliveryState order={o} />
                   </div>
                 ))}
                 {completedOrders.length > 30 && (

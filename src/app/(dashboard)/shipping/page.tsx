@@ -20,6 +20,7 @@ import {
   FileText,
   Printer,
   Archive,
+  PackageCheck,
   PenLine,
   CheckCircle2,
   Download,
@@ -39,6 +40,7 @@ import { apiDelete, apiPost, apiPut } from "@/lib/api/client";
 import { shippingLog, shippingTimed } from "@/lib/shipping/action-log";
 import { canDeleteOrders, isSystemAdminUser, userHasRole } from "@/lib/user-roles";
 import { ShipmentCourierArrival } from "@/components/shipping/shipment-courier-arrival";
+import { DeliveredShipments } from "@/components/shipping/delivered-shipments";
 
 type WhatsAppPhase = "idle" | "pdf" | "upload" | "open" | "done" | "error";
 
@@ -80,7 +82,8 @@ export default function ShippingPage() {
     currentUser,
     refreshQuiet,
   } = useApp();
-  const [tab, setTab] = useState<"ship" | "archive">("ship");
+  const [tab, setTab] = useState<"ship" | "archive" | "delivered">("ship");
+  const deliveredTabCount = shipments.filter((s) => s.deliveredAt).length;
   const [selectedId, setSelectedId] = useState("");
   const [courierId, setCourierId] = useState("");
   const [previewNote, setPreviewNote] = useState("");
@@ -567,6 +570,16 @@ export default function ShippingPage() {
           <Archive className="h-4 w-4" />
           ארכיון ({shipments.length})
         </button>
+        <button
+          onClick={() => setTab("delivered")}
+          className={cn(
+            "px-4 py-2 rounded-xl text-sm font-medium flex items-center gap-1",
+            tab === "delivered" ? "bg-opal-gold text-white" : "bg-white border",
+          )}
+        >
+          <PackageCheck className="h-4 w-4" />
+          משלוחים שנמסרו ({deliveredTabCount})
+        </button>
       </div>
 
       {confirmSuccess && (
@@ -576,7 +589,9 @@ export default function ShippingPage() {
         </div>
       )}
 
-      {tab === "ship" ? (
+      {tab === "delivered" ? (
+        <DeliveredShipments shipments={shipments} orders={orders} couriers={couriers} />
+      ) : tab === "ship" ? (
         <div className="grid lg:grid-cols-2 gap-6">
           <Card>
             <CardHeader>

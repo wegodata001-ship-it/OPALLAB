@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
+import { canManageFinanceSettings } from "@/lib/permissions";
 import { useApp } from "@/providers/AppProvider";
 import { isPrimarySystemUser } from "@/lib/people/protected-users";
 import { USER_ROLE_LABELS, SALARY_TYPE_LABELS } from "@/lib/constants/labels";
@@ -46,8 +47,9 @@ export default function SettingsPage() {
   const [editEmpForm, setEditEmpForm] = useState({
     name: "", username: "", email: "", phone: "", address: "", color: "#3b82f6",
     roles: [] as UserRole[], salary: "", salaryType: "MONTHLY" as SalaryType, hourlyRate: "",
-    isActive: true, password: "",
+    isActive: true, password: "", financeAccess: false,
   });
+  const canGrantFinance = currentUser ? canManageFinanceSettings(currentUser) : false;
 
 
   const [newCourier, setNewCourier] = useState({ name: "", phone: "", address: "" });
@@ -96,6 +98,7 @@ export default function SettingsPage() {
       hourlyRate: user.hourlyRate?.toString() ?? "",
       isActive: user.isActive,
       password: "",
+      financeAccess: Boolean(user.financeAccess),
     });
   };
 
@@ -149,6 +152,7 @@ export default function SettingsPage() {
       salaryType: editEmpForm.salaryType,
       hourlyRate: editEmpForm.salaryType === "HOURLY" && editEmpForm.hourlyRate ? parseFloat(editEmpForm.hourlyRate) : null,
       isActive: editEmpForm.isActive,
+      ...(canGrantFinance ? { financeAccess: editEmpForm.financeAccess } : {}),
       ...(editEmpForm.password.trim() ? { password: editEmpForm.password } : {}),
     });
     setEditEmp(null);
@@ -435,6 +439,17 @@ export default function SettingsPage() {
             <input type="checkbox" checked={editEmpForm.isActive} onChange={(e) => setEditEmpForm({ ...editEmpForm, isActive: e.target.checked })} className="accent-opal-gold" />
             עובד פעיל
           </label>
+          {canGrantFinance && !editEmpForm.roles.some((r) => r === "ADMIN" || r === "OWNER") && (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={editEmpForm.financeAccess}
+                onChange={(e) => setEditEmpForm({ ...editEmpForm, financeAccess: e.target.checked })}
+                className="accent-opal-gold"
+              />
+              הרשאה לאזור &quot;כספים — הכנסות והוצאות&quot;
+            </label>
+          )}
           <Button onClick={() => void saveEditEmployee()} className="w-full">שמירה</Button>
         </div>
       </Modal>

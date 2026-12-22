@@ -21,7 +21,7 @@ import { matchesOrderSearch, ORDER_SEARCH_PLACEHOLDER } from "@/lib/orders/order
 import { formatPatientDisplay } from "@/lib/orders/patient-id";
 import type { DateRange, OrderWithRelations } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useCallback, useRef, useState } from "react";
+import { Fragment, useCallback, useRef, useState } from "react";
 import { filterByDateRange } from "@/lib/date-filter";
 import {
   PRODUCTION_STAGES,
@@ -36,6 +36,7 @@ import {
 import { OrderHistoryButton } from "@/components/orders/order-history-modal";
 import { isSystemAdminUser } from "@/lib/user-roles";
 import { shippingLog } from "@/lib/shipping/action-log";
+import { isOrderStillInProduction, sortWorkflowOrders } from "@/lib/workflow/workflow-sort";
 
 export default function WorkflowPage() {
   const { orders, currentUser, completeStage, undoStage, adminCompleteProduction, users, refreshQuiet } =
@@ -80,13 +81,16 @@ export default function WorkflowPage() {
   const canForceComplete = canAdminForceCompleteProduction(currentUser);
   const visibleStages = PRODUCTION_STAGES;
 
-  const activeOrders = filterByDateRange(
-    orders.filter(
-      (o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status) && matchesOrderSearch(o, search),
+  const activeOrders = sortWorkflowOrders(
+    filterByDateRange(
+      orders.filter(
+        (o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status) && matchesOrderSearch(o, search),
+      ),
+      (o) => o.entryDate,
+      dateRange,
     ),
-    (o) => o.entryDate,
-    dateRange,
   );
+  const firstFinishedIndex = activeOrders.findIndex((o) => !isOrderStillInProduction(o.status));
 
   const exportHtml = `<h2>מעקב ייצור</h2><table><tr><th>עבודה</th><th>מטופל</th><th>שלב</th></tr>
     ${activeOrders.map((o) => `<tr><td>${o.serialNumber}</td><td>${o.patient.name}</td><td>${ORDER_STATUS_LABELS[o.status]}</td></tr>`).join("")}
@@ -160,8 +164,16 @@ export default function WorkflowPage() {
       )}
 
       <div className="space-y-4">
-        {activeOrders.map((order) => (
-          <Card key={order.id} className="overflow-hidden">
+        {activeOrders.map((order, index) => (
+          <Fragment key={order.id}>
+          {index === firstFinishedIndex && (
+            <div className="flex items-center gap-3 pt-4 text-sm font-semibold text-slate-500">
+              <span className="h-px flex-1 bg-slate-200" />
+              ייצור הסתיים — ממתינות לאריזה ושילוח
+              <span className="h-px flex-1 bg-slate-200" />
+            </div>
+          )}
+          <Card className="overflow-hidden">
             <div className="flex flex-col lg:flex-row">
               <div className="relative lg:w-56 bg-slate-900 text-white p-4 shrink-0">
                 <div className="absolute left-3 top-3">
@@ -349,6 +361,7 @@ export default function WorkflowPage() {
               </CardContent>
             </div>
           </Card>
+          </Fragment>
         ))}
 
         {activeOrders.length === 0 && (
