@@ -28,6 +28,7 @@ import {
 } from "@/lib/constants/labels";
 import { ArrowRight, User, Pencil } from "lucide-react";
 import { OrderDeleteButton } from "@/components/orders/order-delete-button";
+import { canReviewDoctorOrders, isHeldForLabReview } from "@/lib/orders/order-approval";
 
 export default function OrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -150,9 +151,20 @@ export default function OrderDetailPage({ params }: { params: Promise<{ id: stri
         </CardContent>
       </Card>
 
-      <Card className="mb-6">
-        <CardContent className="p-4"><WorkflowTracker currentStatus={order.status} /></CardContent>
-      </Card>
+      {isHeldForLabReview(order.status) ? (
+        <Card className="mb-6 border-amber-200 bg-amber-50">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm text-amber-950">
+            <p>ההזמנה אינה בייצור עד לאישור המעבדה.</p>
+            {currentUser && canReviewDoctorOrders(currentUser) && order.status === "PENDING_APPROVAL" ? (
+              <Link href={`/orders/pending/${order.id}`}><Button size="sm">לבדיקת ההזמנה</Button></Link>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="mb-6">
+          <CardContent className="p-4"><WorkflowTracker currentStatus={order.status} /></CardContent>
+        </Card>
+      )}
 
       <div className="grid lg:grid-cols-2 gap-6">
         <Card>

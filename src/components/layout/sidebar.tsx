@@ -30,6 +30,8 @@ import { LAB_INFO, USER_ROLE_LABELS } from "@/lib/constants/labels";
 import { canAccessUser, isDoctorPortalUser, type AppModule } from "@/lib/permissions";
 import { getUserRoles, isSystemAdminUser } from "@/lib/user-roles";
 import { InventoryReminderBell } from "@/components/inventory/InventoryReminderCenter";
+import { PendingOrderBell } from "@/components/orders/pending-order-bell";
+import { canReviewDoctorOrders } from "@/lib/orders/order-approval";
 import { useState } from "react";
 import type { UserRole } from "@/lib/types";
 
@@ -43,6 +45,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: "/dashboard", label: "לוח בקרה", icon: LayoutDashboard, module: "dashboard" },
   { href: "/orders", label: "הזמנות", icon: ClipboardList, module: "orders" },
+  { href: "/orders/pending", label: "הזמנות חדשות מרופאים", icon: ClipboardClock, module: "order-approval" },
   { href: "/calendar", label: "יומן מנהל", icon: Calendar, module: "calendar" },
   { href: "/orders/deleted", label: "הזמנות שנמחקו", icon: Trash2, module: "deleted-orders" },
   { href: "/workflow", label: "מעקב ייצור", icon: Workflow, module: "workflow" },
@@ -75,7 +78,8 @@ const navLinkClass = (active: boolean) =>
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { currentUser } = useApp();
+  const { currentUser, orders } = useApp();
+  const pendingDoctorOrders = orders.filter((order) => order.status === "PENDING_APPROVAL").length;
   const [mobileOpen, setMobileOpen] = useState(false);
 
   if (!currentUser) return null;
@@ -129,7 +133,7 @@ export function Sidebar() {
           const active =
             item.href === "/orders"
               ? pathname === "/orders" ||
-                (pathname.startsWith("/orders/") && !pathname.startsWith("/orders/deleted"))
+                (pathname.startsWith("/orders/") && !pathname.startsWith("/orders/deleted") && !pathname.startsWith("/orders/pending"))
               : pathname === item.href || pathname.startsWith(item.href + "/");
           return (
             <Link
@@ -140,6 +144,9 @@ export function Sidebar() {
             >
               <Icon className="h-5 w-5 shrink-0" />
               {item.label}
+              {item.module === "order-approval" && pendingDoctorOrders > 0 ? (
+                <span className="mr-auto rounded-full bg-red-600 px-1.5 text-[10px] font-bold text-white">{pendingDoctorOrders}</span>
+              ) : null}
             </Link>
           );
         })}
@@ -200,6 +207,7 @@ export function Header({ title, description, actions }: { title: string; descrip
         {description && <p className="text-slate-500 mt-0.5 text-sm">{description}</p>}
       </div>
       <div className="flex items-center gap-2 flex-wrap">
+        {currentUser && canReviewDoctorOrders(currentUser) && <PendingOrderBell />}
         {currentUser && isSystemAdminUser(currentUser) && <InventoryReminderBell />}
         {actions}
         {currentUser && (

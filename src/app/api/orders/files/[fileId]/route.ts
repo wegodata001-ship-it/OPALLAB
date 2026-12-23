@@ -1,5 +1,5 @@
 import { jsonError, jsonOk, parseJsonBody } from "@/lib/api/response";
-import { getAccessibleOrderFile } from "@/lib/orders/assert-order-file-access";
+import { assertDoctorCanMutateOrderFiles, getAccessibleOrderFile } from "@/lib/orders/assert-order-file-access";
 import { assertCanUploadOrderFile, requireSessionUser } from "@/lib/rbac";
 import { prisma } from "@/lib/prisma";
 import { deleteFile, STORAGE_BUCKETS } from "@/lib/supabase/storage";
@@ -24,7 +24,8 @@ export async function PATCH(
       notes?: string | null;
     }>(request);
 
-    await getAccessibleOrderFile(user, fileId);
+    const accessible = await getAccessibleOrderFile(user, fileId);
+    await assertDoctorCanMutateOrderFiles(user, accessible.orderId);
 
     const updated = await prisma.orderFile.update({
       where: { id: fileId },
@@ -59,6 +60,7 @@ export async function DELETE(
     const { fileId } = await context.params;
 
     const existing = await getAccessibleOrderFile(user, fileId);
+    await assertDoctorCanMutateOrderFiles(user, existing.orderId);
 
     if (existing.storagePath) {
       try {

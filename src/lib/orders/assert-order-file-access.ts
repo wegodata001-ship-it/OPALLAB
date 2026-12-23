@@ -1,6 +1,7 @@
 import { AppError } from "@/lib/errors/app-error";
 import { buildOrderWhereForUser } from "@/lib/access-control";
 import { prisma } from "@/lib/prisma";
+import { isDoctorPortalUser } from "@/lib/permissions";
 import type { User } from "@/lib/types";
 
 /** Cheap ACL — no full snapshot. */
@@ -17,6 +18,19 @@ export async function assertCanAccessOrder(user: User, orderId: string): Promise
 
   if (!order) {
     throw new AppError("FORBIDDEN", "אין גישה להזמנה זו", 403);
+  }
+}
+
+/** Doctors may add or change files only on a draft or an order returned for correction. */
+export async function assertDoctorCanMutateOrderFiles(user: User, orderId: string): Promise<void> {
+  await assertCanAccessOrder(user, orderId);
+  if (!isDoctorPortalUser(user)) return;
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    select: { status: true },
+  });
+  if (!order || (order.status !== "DRAFT" && order.status !== "RETURNED")) {
+    throw new AppError("FORBIDDEN", "ניתן לצרף קבצים רק לפני השליחה או לאחר החזרה לתיקון", 403);
   }
 }
 

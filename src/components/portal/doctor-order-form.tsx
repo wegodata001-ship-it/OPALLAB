@@ -30,16 +30,18 @@ import { OrderDoctorPartsField, type SelectedDoctorPart } from "@/components/inv
 import { orderNeedsDoctorParts } from "@/lib/inventory/doctor-parts-rules";
 import { openTelegramOrderShare } from "@/lib/orders/telegram-order";
 import { cn } from "@/lib/utils";
-import type { Gender, MaterialType, Order, WorkType } from "@/lib/types";
+import type { Gender, MaterialType, Order, OrderWithRelations, WorkType } from "@/lib/types";
+import { apiPost } from "@/lib/api/client";
 import { Plus } from "lucide-react";
 import { loadPendingFromDraft, persistSlotUploads } from "@/lib/orders/persist-slot-uploads";
 
 interface DoctorOrderFormProps {
   doctorId: string;
+  correction?: OrderWithRelations;
   onCreated?: (serialNumber: string) => void;
 }
 
-export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
+export function DoctorOrderForm({ doctorId, correction, onCreated }: DoctorOrderFormProps) {
   const { refresh, refreshQuiet, doctors, orderCatalog } = useApp();
   const doctorName = doctors.find((d) => d.id === doctorId)?.name ?? "רופא";
   const uploadRef = useRef<OrderUploadTilesHandle>(null);
@@ -98,14 +100,15 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
   };
 
   const draftKey = `doctor-order-${doctorId}`;
-  const draft = useOrderCreateDraft(draftKey, { doctorId, enabled: true });
+  const draft = useOrderCreateDraft(draftKey, { doctorId, enabled: !correction });
   const saveDraftFields = draft.saveDraftFields;
   const draftOrderId = draft.orderId;
 
   const hasUploadFiles = (uploadState?.total ?? 0) > 0;
   const uploadBlocking = uploadState?.hasBlocking ?? false;
-  const saveReady =
-    draft.ready && !uploadBlocking && (!hasUploadFiles || uploadState?.isComplete === true);
+  const saveReady = correction
+    ? !uploadBlocking && (!hasUploadFiles || uploadState?.isComplete === true)
+    : draft.ready && !uploadBlocking && (!hasUploadFiles || uploadState?.isComplete === true);
 
   const toggleMaterial = (m: string) =>
     setMaterials((p) => (p.includes(m) ? p.filter((x) => x !== m) : [...p, m]));
@@ -125,7 +128,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
   };
 
   useEffect(() => {
-    const h = draft.hydrateFromDraft;
+    const h = correction ?? draft.hydrateFromDraft;
     if (!h) return;
     startTransition(() => {
       if (h.patient?.name && h.patient.name !== "טיוטה") setPatientName(h.patient.name);
@@ -150,10 +153,16 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
         setCompletionDate(new Date(h.completionDate).toISOString().slice(0, 10));
       }
     });
-  }, [draft.hydrateFromDraft]);
+  }, [correction, draft.hydrateFromDraft]);
 
   useEffect(() => {
-    if (!draftOrderId) return;
+    if (correction?.doctorParts?.length) {
+      setDoctorParts(correction.doctorParts.map((part) => ({ partId: part.partId, quantity: part.quantity, name: part.name })));
+    }
+  }, [correction]);
+
+  useEffect(() => {
+    if (correction || !draftOrderId) return;
     const t = window.setTimeout(() => {
       void saveDraftFields({
         doctorId,
@@ -188,6 +197,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
     description,
     completionDate,
     saveDraftFields,
+    correction,
   ]);
 
   useEffect(() => {
@@ -230,7 +240,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
       pending = await loadPendingFromDraft(draftKey);
     }
 
-    const order = await draft.finalize({
+    const payload = {
       doctorId,
       patientName: patientName.trim(),
       patientIdNumber: patientIdNumber.trim() || undefined,
@@ -259,7 +269,10 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
       doctorParts: orderNeedsDoctorParts({ materials, workTypes, allInXType, pricingMode })
         ? doctorParts.map(({ partId, quantity }) => ({ partId, quantity }))
         : [],
-    });
+    };
+    const order = correction
+      ? (await apiPost<{ order: Order }>("/api/orders/approval", { action: "resubmit", orderId: correction.id, input: payload })).order
+      : await draft.finalize(payload);
 
     if (!order?.id) {
       throw new Error("ההזמנה נשמרה ללא מזהה");
@@ -434,8 +447,8 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
               <OrderUploadTiles
                 ref={uploadRef}
                 draftKey={draftKey}
-                orderId={draft.orderId ?? undefined}
-                ensureOrderId={() => draft.ensureDraft(doctorId)}
+                orderId={correction?.id ?? draft.orderId ?? undefined}
+                ensureOrderId={() => (correction ? Promise.resolve(correction.id) : draft.ensureDraft(doctorId))}
                 onUploadStateChange={setUploadState}
               />
             </div>
@@ -472,7 +485,7 @@ export function DoctorOrderForm({ doctorId, onCreated }: DoctorOrderFormProps) {
               size="lg"
               disabled={saving || !saveReady}
             >
-              {saving ? "שומר הזמנה..." : "שלח הזמנה למעבדה"}
+              {saving ? "שומר הזמנה..." : correction ? "שליחה מחדש לאישור" : "שלח הזמנה למעבדה"}
             </Button>
             <TelegramOrderButton
               className="flex-1"

@@ -3,7 +3,7 @@ import { jsonError, jsonOk } from "@/lib/api/response";
 import { detectFileType, getMimeTypeFromFileName } from "@/lib/file-utils";
 import { assertCanUploadOrderFile, requireSessionUser } from "@/lib/rbac";
 import { uploadOrderFileViaProxy } from "@/lib/orders/order-file-upload";
-import { assertCanAccessOrder } from "@/lib/orders/assert-order-file-access";
+import { assertDoctorCanMutateOrderFiles } from "@/lib/orders/assert-order-file-access";
 import type { OrderFileCategory } from "@/lib/orders/order-file-taxonomy";
 
 export const runtime = "nodejs";
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
     if (typeof orderId !== "string" || !orderId) {
       throw new AppError("VALIDATION_ERROR", "מזהה הזמנה חסר", 400);
     }
-    await assertCanAccessOrder(user, orderId);
+    await assertDoctorCanMutateOrderFiles(user, orderId);
     if (!(file instanceof File)) {
       throw new AppError("VALIDATION_ERROR", "קובץ חסר", 400);
     }

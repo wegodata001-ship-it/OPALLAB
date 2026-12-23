@@ -3,10 +3,12 @@ import type { AppDataSnapshot } from "@/lib/services/app-data.service";
 import type { Doctor, User } from "@/lib/types";
 import { canAccessModule, canViewAllOrders, isDoctorPortalUser } from "@/lib/permissions";
 import { getDoctorIdForUser, isAssistantOnlyUser, isLabEmployee, isSystemAdminUser, userHasRole } from "@/lib/user-roles";
+import { isHeldForLabReview } from "@/lib/orders/order-approval";
 
 /**
  * Prisma filter for orders visible to a user.
- * - Admin / secretary / owner / lab employees: all orders (actions are gated separately)
+ * - Admin / secretary / owner: all orders
+ * - Production staff: approved orders only
  * - Doctor portal: linked doctor only
  */
 export function buildOrderWhereForUser(
@@ -23,8 +25,13 @@ export function buildOrderWhereForUser(
     return { doctorId };
   }
 
-  if (isSystemAdminUser(user) || isLabEmployee(user)) {
+  if (isSystemAdminUser(user)) {
     return null;
+  }
+
+  // Production staff see approved work only. Pending and returned doctor orders stay with the manager.
+  if (isLabEmployee(user)) {
+    return { status: { notIn: ["PENDING_APPROVAL", "RETURNED"] } };
   }
 
   return { id: { in: [] } };
@@ -169,6 +176,10 @@ export function filterSnapshotForUser(snapshot: AppDataSnapshot, user: User): Ap
 
   if (!canViewPatientIdNumber(user)) {
     filtered.orders = filtered.orders.map(redactPatientIdNumber);
+  }
+
+  if (!isSystemAdminUser(user) && !isDoctorPortalUser(user)) {
+    filtered.orders = filtered.orders.filter((order) => !isHeldForLabReview(order.status));
   }
 
   if (!canAccessModule(user, "inventory")) {

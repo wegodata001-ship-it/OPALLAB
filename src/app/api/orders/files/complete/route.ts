@@ -3,7 +3,7 @@ import { jsonError, jsonOk, parseJsonBody } from "@/lib/api/response";
 import { withServerTiming } from "@/lib/api/with-timing";
 import { assertCanUploadOrderFile, requireSessionUser } from "@/lib/rbac";
 import { completeOrderFileUpload } from "@/lib/orders/order-file-upload";
-import { assertCanAccessOrder } from "@/lib/orders/assert-order-file-access";
+import { assertDoctorCanMutateOrderFiles } from "@/lib/orders/assert-order-file-access";
 import { sanitizePathSegment } from "@/lib/orders/order-file-taxonomy";
 import { prisma } from "@/lib/prisma";
 import type { OrderFileCategory } from "@/lib/orders/order-file-taxonomy";
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
     ) {
       throw new AppError("VALIDATION_ERROR", "חסרים פרטים להשלמת ההעלאה", 400);
     }
-    await assertCanAccessOrder(user, body.orderId);
+    await assertDoctorCanMutateOrderFiles(user, body.orderId);
     const order = await prisma.order.findUnique({
       where: { id: body.orderId },
       select: { serialNumber: true },

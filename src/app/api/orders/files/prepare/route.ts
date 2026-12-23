@@ -3,7 +3,7 @@ import { jsonError, jsonOk, parseJsonBody } from "@/lib/api/response";
 import { withServerTiming } from "@/lib/api/with-timing";
 import { assertCanUploadOrderFile, requireSessionUser } from "@/lib/rbac";
 import { prepareOrderFileUpload } from "@/lib/orders/order-file-upload";
-import { assertCanAccessOrder } from "@/lib/orders/assert-order-file-access";
+import { assertDoctorCanMutateOrderFiles } from "@/lib/orders/assert-order-file-access";
 import type { OrderFileCategory } from "@/lib/orders/order-file-taxonomy";
 
 export const runtime = "nodejs";
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
     if (!body.orderId || !body.fileName) {
       throw new AppError("VALIDATION_ERROR", "חסרים פרטי קובץ להעלאה", 400);
     }
-    await assertCanAccessOrder(user, body.orderId);
+    await assertDoctorCanMutateOrderFiles(user, body.orderId);
     if (typeof body.fileSize !== "number" || body.fileSize <= 0) {
       throw new AppError("VALIDATION_ERROR", "גודל קובץ לא תקין", 400);
     }
