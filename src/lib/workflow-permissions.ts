@@ -1,5 +1,6 @@
 import type { OrderStatus, User, UserRole, StageCompletion, Order } from "@/lib/types";
 import { getUserRoles, isSystemAdminUser, userHasAnyRole, userHasRole } from "@/lib/user-roles";
+import { isHeldForLabReview } from "@/lib/orders/order-approval";
 
 /** OWNER / ADMIN / SECRETARY may complete any production stage without role restrictions. */
 export const STAGE_COMPLETION_ADMIN_ROLES: UserRole[] = ["ADMIN", "OWNER", "SECRETARY"];
@@ -54,6 +55,8 @@ export const PRODUCTION_FORCE_COMPLETE_BLOCKED: OrderStatus[] = [
   "CANCELLED",
   "DELETED",
   "DRAFT",
+  "PENDING_APPROVAL",
+  "RETURNED",
 ];
 
 export function canForceCompleteOrderProduction(status: OrderStatus): boolean {
@@ -166,6 +169,7 @@ export function canCompleteStage(
 ): boolean {
   if (!STAGE_REQUIRED_ROLE[stage]) return false;
   if (completedStages[stage]) return false;
+  if (isHeldForLabReview(orderStatus)) return false;
 
   // Full-lab managers: complete / jump any stage
   if (isStageCompletionAdmin(user)) return true;

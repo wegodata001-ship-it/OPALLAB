@@ -5,9 +5,11 @@ import { shipmentDeliveryState, type ShipmentDeliveryState } from "@/lib/shippin
 import { ledgerMonthKey } from "@/lib/accounts/doctor-monthly-ledger";
 
 /** Disjoint buckets for the doctor home cards and the orders filter. */
-export type PortalBucket = "IN_PROGRESS" | "COMPLETED" | "AWAITING_DELIVERY" | "DELIVERED" | "CANCELLED";
+export type PortalBucket = "AWAITING_APPROVAL" | "RETURNED" | "IN_PROGRESS" | "COMPLETED" | "AWAITING_DELIVERY" | "DELIVERED" | "CANCELLED";
 
 export const PORTAL_BUCKET_LABELS: Record<PortalBucket, string> = {
+  AWAITING_APPROVAL: "ממתינה לאישור המעבדה",
+  RETURNED: "הוחזרה לתיקון",
   IN_PROGRESS: "בתהליך ייצור",
   COMPLETED: "הושלמו — ממתינות למשלוח",
   AWAITING_DELIVERY: "בדרך / ממתינות למסירה",
@@ -51,6 +53,8 @@ export function portalDeliveryState(order: PortalOrder): ShipmentDeliveryState |
  */
 export function portalOrderBucket(order: PortalOrder): PortalBucket {
   if (order.status === "CANCELLED") return "CANCELLED";
+  if (order.status === "PENDING_APPROVAL") return "AWAITING_APPROVAL";
+  if (order.status === "RETURNED") return "RETURNED";
   const delivery = portalDeliveryState(order);
   if (delivery === "DELIVERED") return "DELIVERED";
   if (delivery) return "AWAITING_DELIVERY";
@@ -60,6 +64,9 @@ export function portalOrderBucket(order: PortalOrder): PortalBucket {
 
 /** Real stage progress from completedStages — the same states the production board paints. */
 export function portalStageProgress(order: PortalOrder): { done: number; total: number; percent: number; currentLabel: string | null } {
+  if (order.status === "PENDING_APPROVAL" || order.status === "RETURNED") {
+    return { done: 0, total: PRODUCTION_STAGES.length, percent: 0, currentLabel: order.status === "RETURNED" ? "הוחזרה לתיקון" : "ממתינה לאישור המעבדה" };
+  }
   const finished = order.status === "SHIPPED" || order.status === "DELIVERED";
   const completed = (order.completedStages ?? {}) as Record<string, StageCompletion>;
   let done = 0;
@@ -79,7 +86,7 @@ function time(value: Date | string | null | undefined): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
-const BUCKET_RANK: Record<PortalBucket, number> = { IN_PROGRESS: 0, COMPLETED: 1, AWAITING_DELIVERY: 2, DELIVERED: 3, CANCELLED: 4 };
+const BUCKET_RANK: Record<PortalBucket, number> = { RETURNED: 0, AWAITING_APPROVAL: 1, IN_PROGRESS: 2, COMPLETED: 3, AWAITING_DELIVERY: 4, DELIVERED: 5, CANCELLED: 6 };
 
 /** Open work first, then nearest due date (no date last), then newest entry, then serial. */
 export function comparePortalOrders(a: PortalOrder, b: PortalOrder): number {
@@ -126,7 +133,7 @@ export function matchesPortalFilter(order: PortalOrder, filter: PortalOrderFilte
 export type PortalLedgerEntry = { type: TransactionType; amount: number; createdAt: Date | string };
 
 export function portalHomeStats(input: { orders: PortalOrder[]; payments: PortalLedgerEntry[]; balance: number; now?: Date }) {
-  const counts: Record<PortalBucket, number> = { IN_PROGRESS: 0, COMPLETED: 0, AWAITING_DELIVERY: 0, DELIVERED: 0, CANCELLED: 0 };
+  const counts: Record<PortalBucket, number> = { AWAITING_APPROVAL: 0, RETURNED: 0, IN_PROGRESS: 0, COMPLETED: 0, AWAITING_DELIVERY: 0, DELIVERED: 0, CANCELLED: 0 };
   for (const order of input.orders) {
     if (!isPortalVisible(order)) continue;
     counts[portalOrderBucket(order)] += 1;

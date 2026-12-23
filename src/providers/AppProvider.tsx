@@ -750,7 +750,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ordersByStage[s] = store.orders.filter((o) => o.status === s).length;
     });
     return {
-      activeOrders: store.orders.filter((o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status)).length,
+      activeOrders: store.orders.filter((o) => !["DELIVERED", "CANCELLED", "SHIPPED", "PENDING_APPROVAL", "RETURNED"].includes(o.status)).length,
       pendingPackaging: store.orders.filter((o) => o.status === "PACKAGING").length,
       todayCheckIns: store.attendance.filter((a) => new Date(a.checkIn) >= today).length,
       lowStockCount: store.inventory.filter((i) => i.quantity <= i.minQuantity).length,

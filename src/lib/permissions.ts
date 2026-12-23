@@ -23,6 +23,7 @@ export type AppModule =
   | "attendance-management"
   | "trusted-devices"
   | "deleted-orders"
+  | "order-approval"
   | "calendar"
   | "assistant-attendance"
   | "courier"
@@ -45,7 +46,7 @@ const ADMIN_MODULES: AppModule[] = [
 ];
 
 /** Soft/permanent delete inbox — ADMIN & OWNER only (not secretary). */
-const SYSTEM_ADMIN_ONLY_MODULES: AppModule[] = ["deleted-orders", "finance"];
+const SYSTEM_ADMIN_ONLY_MODULES: AppModule[] = ["deleted-orders", "finance", "order-approval"];
 
 const LAB_EMPLOYEE_MODULES: AppModule[] = [
   "dashboard",

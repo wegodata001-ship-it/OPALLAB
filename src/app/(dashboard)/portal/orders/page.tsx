@@ -13,6 +13,7 @@ import { matchesOrderSearch } from "@/lib/orders/order-search";
 import { formatPatientDisplay } from "@/lib/orders/patient-id";
 import { catalogLabel } from "@/lib/orders/order-catalog";
 import { ORDER_STATUS_LABELS } from "@/lib/constants/labels";
+import { latestReturnNote, portalApprovalLabel } from "@/lib/orders/order-approval";
 import {
   comparePortalOrders,
   matchesPortalFilter,
@@ -27,6 +28,8 @@ import type { OrderWithRelations } from "@/lib/types";
 
 const BUCKETS: { key: PortalOrderFilter["bucket"]; label: string }[] = [
   { key: "OPEN", label: "פתוחות" },
+  { key: "AWAITING_APPROVAL", label: PORTAL_BUCKET_LABELS.AWAITING_APPROVAL },
+  { key: "RETURNED", label: PORTAL_BUCKET_LABELS.RETURNED },
   { key: "IN_PROGRESS", label: PORTAL_BUCKET_LABELS.IN_PROGRESS },
   { key: "COMPLETED", label: PORTAL_BUCKET_LABELS.COMPLETED },
   { key: "AWAITING_DELIVERY", label: PORTAL_BUCKET_LABELS.AWAITING_DELIVERY },
@@ -81,7 +84,7 @@ function PortalOrdersBody() {
 
       {created ? (
         <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          ההזמנה <strong>{created}</strong> נשלחה למעבדה (סטטוס: חדשה).
+          ההזמנה <strong>{created}</strong> נשלחה וממתינה לאישור המעבדה.
         </div>
       ) : null}
 
@@ -158,6 +161,8 @@ function PortalOrderCard({ order, expanded, onToggle, workTypes, materials }: { 
   const open = bucket === "IN_PROGRESS" || bucket === "COMPLETED";
   const overdue = open && order.completionDate ? new Date(order.completionDate).getTime() < now : false;
   const files = order.files.filter((file) => file.isCurrent !== false);
+  const approvalLabel = portalApprovalLabel(order);
+  const returnNote = order.status === "RETURNED" ? latestReturnNote(order.statusHistory) : null;
   return (
     <Card className="overflow-hidden">
       <button type="button" className="w-full text-right" onClick={onToggle} aria-expanded={expanded}>
@@ -169,13 +174,13 @@ function PortalOrderCard({ order, expanded, onToggle, workTypes, materials }: { 
               {workTypes.length > 0 ? <p className="text-xs text-slate-500">סוג עבודה: {workTypes.join(", ")}</p> : null}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{PORTAL_BUCKET_LABELS[bucket]}</span>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-700">{approvalLabel ?? PORTAL_BUCKET_LABELS[bucket]}</span>
               <DoctorDeliveryBadge order={order} />
               {expanded ? <ChevronUp className="h-4 w-4 text-slate-400" /> : <ChevronDown className="h-4 w-4 text-slate-400" />}
             </div>
           </div>
           <div className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
-            <p className="text-slate-500">שלב נוכחי: <strong className="text-slate-800">{progress.currentLabel ?? ORDER_STATUS_LABELS[order.status]}</strong></p>
+            <p className="text-slate-500">שלב נוכחי: <strong className="text-slate-800">{approvalLabel ?? progress.currentLabel ?? ORDER_STATUS_LABELS[order.status]}</strong></p>
             <p className={cn(overdue ? "text-red-600" : "text-slate-500")}>מועד מסירה: <strong>{formatDate(order.completionDate)}</strong>{overdue ? " · באיחור" : ""}</p>
             <p className="text-slate-500">נכנסה: {formatDate(order.entryDate)}</p>
           </div>
@@ -197,6 +202,10 @@ function PortalOrderCard({ order, expanded, onToggle, workTypes, materials }: { 
             {order.shipment?.deliveryNote ? <p className="text-slate-600">תעודת משלוח: {order.shipment.deliveryNote}</p> : null}
             {order.totalPrice ? <p className="font-semibold text-opal-gold-dark">עלות: {formatCurrency(order.totalPrice)}</p> : null}
           </div>
+          {returnNote ? <p className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-orange-900">סיבת ההחזרה: {returnNote}</p> : null}
+          {order.status === "RETURNED" ? (
+            <Link href={`/portal/orders/${order.id}/correct`} className="inline-flex rounded-lg bg-opal-gold px-3 py-2 text-sm font-medium text-white">תיקון ושליחה מחדש</Link>
+          ) : null}
           {order.description ? <p className="text-slate-500">{order.description}</p> : null}
           <div>
             <p className="mb-1 font-medium text-slate-700">קבצים</p>

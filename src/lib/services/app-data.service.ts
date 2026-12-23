@@ -143,6 +143,13 @@ import { assertUserCanBeDeleted } from "@/lib/people/protected-users";
 import { assertPasswordPolicy } from "@/lib/auth/password-policy";
 import { normalizePatientIdNumber } from "@/lib/orders/patient-id";
 import { uploadAudit } from "@/lib/orders/upload-audit";
+import {
+  LAB_APPROVED_NOTE,
+  PENDING_APPROVAL_NOTE,
+  RESUBMIT_NOTE,
+  canReviewDoctorOrders,
+  isHeldForLabReview,
+} from "@/lib/orders/order-approval";
 import { normalizeSplintTypeIds, primarySplintTypeId, syncWorkTypesWithSplint } from "@/lib/orders/splint-types";
 import type { AuditLogEntry, Warehouse } from "@/lib/types";
 
@@ -720,15 +727,16 @@ export class AppDataService {
           jawCount: persisted.jawCount,
           otherWorkKind: persisted.otherWorkKind,
           otherWorkNotes: input.otherWorkNotes?.trim() || null,
+          status: isDoctorOnlyActor(actor) ? "PENDING_APPROVAL" : "RECEIVED",
         },
       });
 
       await tx.orderStatusHistory.create({
         data: {
           orderId: order.id,
-          status: "RECEIVED",
+          status: isDoctorOnlyActor(actor) ? "PENDING_APPROVAL" : "RECEIVED",
           changedBy: userId,
-          notes: "הזמנה חדשה",
+          notes: isDoctorOnlyActor(actor) ? PENDING_APPROVAL_NOTE : "הזמנה חדשה",
         },
       });
 
@@ -745,11 +753,13 @@ export class AppDataService {
       // Work CHARGE is created only when production completes (PACKAGING+), not on create.
       return mapOrder(order);
     }).then(async (order) => {
-      await this.syncOrderCompletionToCalendar(order, userId, {
-        doctorName: input.doctorName,
-        patientName: input.patientName,
-        deliveryAt: input.completionDate ?? null,
-      });
+      if (!isHeldForLabReview(order.status)) {
+        await this.syncOrderCompletionToCalendar(order, userId, {
+          doctorName: input.doctorName,
+          patientName: input.patientName,
+          deliveryAt: input.completionDate ?? null,
+        });
+      }
       return order;
     });
   }
@@ -922,7 +932,8 @@ export class AppDataService {
       });
 
       const hasFiles = existing.files.length > 0;
-      const finalStatus = hasFiles ? "DESIGN" : "RECEIVED";
+      const doctorSubmission = isDoctorOnlyActor(actor);
+      const finalStatus = doctorSubmission ? "PENDING_APPROVAL" : hasFiles ? "DESIGN" : "RECEIVED";
 
       const selectedTeeth = input.selectedTeeth ?? [];
       const splintTypeIds = normalizeSplintTypeIds(input.splintTypeIds, input.splintTypeId);
@@ -1058,13 +1069,13 @@ export class AppDataService {
       await tx.orderStatusHistory.create({
         data: {
           orderId: order.id,
-          status: "RECEIVED",
+          status: doctorSubmission ? "PENDING_APPROVAL" : "RECEIVED",
           changedBy: userId,
-          notes: "הזמנה חדשה",
+          notes: doctorSubmission ? PENDING_APPROVAL_NOTE : "הזמנה חדשה",
         },
       });
 
-      if (hasFiles) {
+      if (hasFiles && !doctorSubmission) {
         await tx.orderStatusHistory.create({
           data: {
             orderId: order.id,
@@ -1112,12 +1123,220 @@ export class AppDataService {
       if (fileCountBefore === 0) {
         console.warn("[upload-audit] FINALIZE with ZERO files on order", order.id);
       }
-      await this.syncOrderCompletionToCalendar(order, userId, {
-        doctorName: input.doctorName,
-        patientName: input.patientName,
-        deliveryAt: input.completionDate ?? null,
-      });
+      if (!isHeldForLabReview(order.status)) {
+        await this.syncOrderCompletionToCalendar(order, userId, {
+          doctorName: input.doctorName,
+          patientName: input.patientName,
+          deliveryAt: input.completionDate ?? null,
+        });
+      }
       return order;
+    });
+  }
+
+  async approveDoctorOrder(orderId: string, userId: string): Promise<Order> {
+    const actor = await this.getUserById(userId);
+    if (!actor || !canReviewDoctorOrders(actor)) {
+      throw new AppError("FORBIDDEN", "רק מנהל או בעלים יכולים לאשר הזמנה", 403);
+    }
+
+    const approved = await prisma.$transaction(async (tx) => {
+      const existing = await tx.order.findUnique({
+        where: { id: orderId },
+        include: { files: { select: { id: true } }, patient: { select: { name: true } }, doctor: { select: { name: true } } },
+      });
+      if (!existing) throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
+      if (existing.status !== "PENDING_APPROVAL") {
+        throw new AppError("VALIDATION_ERROR", "ההזמנה אינה ממתינה לאישור", 409);
+      }
+
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: "PENDING_APPROVAL" },
+        data: { updatedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        throw new AppError("VALIDATION_ERROR", "ההזמנה כבר טופלה", 409);
+      }
+
+      const hasFiles = existing.files.length > 0;
+      const nextStatus = hasFiles ? "DESIGN" : "RECEIVED";
+      const order = await tx.order.update({
+        where: { id: orderId },
+        data: { status: nextStatus, updatedAt: new Date() },
+      });
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId,
+          status: "RECEIVED",
+          changedBy: userId,
+          notes: LAB_APPROVED_NOTE,
+        },
+      });
+      if (hasFiles) {
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId,
+            status: "FILES_ATTACHED",
+            changedBy: userId,
+            notes: "קבצים צורפו בזמן יצירת ההזמנה",
+          },
+        });
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId,
+            status: "DESIGN",
+            changedBy: userId,
+            notes: `${LAB_APPROVED_NOTE} — התחלת ייצור`,
+          },
+        });
+      }
+      return { order: mapOrder(order), doctorName: existing.doctor?.name, patientName: existing.patient.name, completionDate: existing.completionDate };
+    });
+
+    await this.syncOrderCompletionToCalendar(approved.order, userId, {
+      doctorName: approved.doctorName,
+      patientName: approved.patientName,
+      deliveryAt: approved.completionDate,
+    });
+    return approved.order;
+  }
+
+  async returnDoctorOrder(orderId: string, userId: string, reason: string): Promise<Order> {
+    const actor = await this.getUserById(userId);
+    if (!actor || !canReviewDoctorOrders(actor)) {
+      throw new AppError("FORBIDDEN", "רק מנהל או בעלים יכולים להחזיר הזמנה לתיקון", 403);
+    }
+    const note = reason.trim();
+    if (!note) throw new AppError("VALIDATION_ERROR", "יש לכתוב סיבה להחזרה לתיקון", 400);
+
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.order.findUnique({ where: { id: orderId } });
+      if (!existing) throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
+      if (existing.status !== "PENDING_APPROVAL") {
+        throw new AppError("VALIDATION_ERROR", "ניתן להחזיר לתיקון רק הזמנה שממתינה לאישור", 409);
+      }
+      const claimed = await tx.order.updateMany({
+        where: { id: orderId, status: "PENDING_APPROVAL" },
+        data: { status: "RETURNED", updatedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        throw new AppError("VALIDATION_ERROR", "ההזמנה כבר טופלה", 409);
+      }
+      await tx.orderStatusHistory.create({
+        data: { orderId, status: "RETURNED", changedBy: userId, notes: note },
+      });
+      const order = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
+      return mapOrder(order);
+    });
+  }
+
+  async resubmitReturnedOrder(rawInput: CreateOrderInput & { orderId: string }, userId: string): Promise<Order> {
+    const actor = await this.getUserById(userId);
+    if (!actor || !isDoctorOnlyActor(actor)) {
+      throw new AppError("FORBIDDEN", "רק הרופא יכול לשלוח מחדש הזמנה שהוחזרה", 403);
+    }
+    const input = withoutClientPricing(rawInput);
+    const linked = await prisma.doctor.findFirst({ where: { userId } });
+    if (!linked) throw new AppError("FORBIDDEN", "לא נמצא פרופיל רופא מקושר", 403);
+
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.order.findUnique({ where: { id: input.orderId } });
+      if (!existing) throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
+      if (existing.doctorId !== linked.id) throw new AppError("FORBIDDEN", "אין גישה להזמנה זו", 403);
+      if (existing.status !== "RETURNED") {
+        throw new AppError("VALIDATION_ERROR", "ניתן לתקן רק הזמנה שהוחזרה לתיקון", 409);
+      }
+
+      const now = new Date();
+      const patientName = input.patientName?.trim() || "לא צוין";
+      const patientIdNumber = normalizePatientIdNumber(input.patientIdNumber);
+      await tx.patient.update({
+        where: { id: existing.patientId },
+        data: {
+          name: patientName,
+          ...(patientIdNumber !== undefined ? { idNumber: patientIdNumber } : {}),
+          age: input.patientAge ?? null,
+          gender: input.patientGender ?? null,
+          updatedAt: now,
+        },
+      });
+
+      const selectedTeeth = input.selectedTeeth ?? [];
+      const splintTypeIds = normalizeSplintTypeIds(input.splintTypeIds, input.splintTypeId);
+      const splintTypeId = primarySplintTypeId(splintTypeIds);
+      let workTypes = syncWorkTypesWithSplint(input.workTypes ?? [], splintTypeIds);
+      let materials = input.materials ?? [];
+      let pricingMode = parsePricingMode(input.pricingMode);
+      const otherWorkKind = parseOtherWorkKind(input.otherWorkKind);
+      if (otherWorkKind) pricingMode = "OTHER";
+      if (pricingMode === "ALL_IN_X") {
+        materials = [];
+        workTypes = [];
+      }
+      if (pricingMode === "OTHER" && !workTypes.includes("OTHER")) workTypes = [...workTypes, "OTHER"];
+
+      const snapshot = await resolveOrderPriceSnapshot(tx, {
+        doctorId: linked.id,
+        materials,
+        workTypes,
+        splintTypeIds: pricingMode === "REGULAR" ? splintTypeIds : [],
+        selectedTeeth,
+        pricingMode,
+        allInXType: input.allInXType ?? null,
+        otherWorkKind,
+        repairPrice: null,
+        priceManuallyEdited: false,
+        manualFinalPrice: null,
+      });
+
+      const claimed = await tx.order.updateMany({
+        where: { id: existing.id, doctorId: linked.id, status: "RETURNED" },
+        data: {
+          completionDate: input.completionDate ?? null,
+          shade: input.shade ?? null,
+          materials,
+          workTypes,
+          selectedTeeth,
+          bridgeGroups: resolveOrderBridgeGroups(selectedTeeth, input.bridgeGroups) ?? [],
+          splintTypeIds: pricingMode === "REGULAR" ? splintTypeIds : [],
+          splintTypeId: pricingMode === "REGULAR" ? splintTypeId : null,
+          description: input.description ?? null,
+          totalPrice: snapshot.totalPrice,
+          priceLines: snapshot.lines,
+          priceUnit: snapshot.priceUnit,
+          priceQuantity: snapshot.priceQuantity,
+          calculatedPrice: snapshot.calculatedPrice,
+          priceManuallyEdited: false,
+          pricingMode: snapshot.pricingMode,
+          allInXType: snapshot.allInXType,
+          pricePerJaw: snapshot.pricePerJaw,
+          jawCount: snapshot.jawCount,
+          otherWorkKind: snapshot.otherWorkKind,
+          otherWorkNotes: input.otherWorkNotes?.trim() || null,
+          status: "PENDING_APPROVAL",
+          updatedAt: now,
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new AppError("VALIDATION_ERROR", "ההזמנה כבר נשלחה מחדש", 409);
+      }
+
+      if (input.doctorParts !== undefined) {
+        await syncOrderDoctorParts(tx, {
+          orderId: existing.id,
+          userId,
+          lines: orderNeedsDoctorParts({ materials, workTypes, allInXType: snapshot.allInXType, pricingMode: snapshot.pricingMode })
+            ? input.doctorParts
+            : [],
+        });
+      }
+
+      await tx.orderStatusHistory.create({
+        data: { orderId: existing.id, status: "PENDING_APPROVAL", changedBy: userId, notes: RESUBMIT_NOTE },
+      });
+      const order = await tx.order.findUniqueOrThrow({ where: { id: existing.id } });
+      return mapOrder(order);
     });
   }
 
@@ -1480,6 +1699,9 @@ export class AppDataService {
     });
     if (!order || order.status === "DRAFT" || order.status === "DELETED") {
       throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
+    }
+    if (isHeldForLabReview(order.status)) {
+      throw new AppError("VALIDATION_ERROR", "לא ניתן להתחיל ייצור לפני אישור המעבדה", 409);
     }
 
     let optionId: string | null = null;
@@ -1855,8 +2077,11 @@ export class AppDataService {
     if (existing.status === "DELETED") {
       throw new AppError("VALIDATION_ERROR", "לא ניתן לשנות סטטוס להזמנה שנמחקה", 400);
     }
-    if (input.status === "DELETED" || input.status === "DRAFT") {
+    if (input.status === "DELETED" || input.status === "DRAFT" || input.status === "PENDING_APPROVAL" || input.status === "RETURNED") {
       throw new AppError("VALIDATION_ERROR", "שינוי סטטוס זה אינו מותר דרך עדכון רגיל", 400);
+    }
+    if (isHeldForLabReview(existing.status) && input.status !== "CANCELLED") {
+      throw new AppError("VALIDATION_ERROR", "ההזמנה ממתינה לאישור המעבדה ואינה בייצור", 409);
     }
 
     const now = new Date();
@@ -1924,6 +2149,9 @@ export class AppDataService {
   async completeStage(input: CompleteStageInput, currentUser: User): Promise<void> {
     const order = await prisma.order.findUnique({ where: { id: input.orderId } });
     if (!order) throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
+    if (isHeldForLabReview(order.status)) {
+      throw new AppError("VALIDATION_ERROR", "לא ניתן להתחיל ייצור לפני אישור המעבדה", 409);
+    }
 
     const completedStages = mapOrder(order).completedStages;
     if (!canCompleteStage(currentUser, input.stage, order.status, completedStages)) {
@@ -2019,6 +2247,9 @@ export class AppDataService {
 
     const order = await prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
+    if (isHeldForLabReview(order.status)) {
+      throw new AppError("VALIDATION_ERROR", "לא ניתן להתחיל ייצור לפני אישור המעבדה", 409);
+    }
 
     if (!canForceCompleteOrderProduction(order.status)) {
       throw new AppError(
@@ -2138,6 +2369,9 @@ export class AppDataService {
   async undoStage(input: UndoStageInput, currentUser: User): Promise<void> {
     const order = await prisma.order.findUnique({ where: { id: input.orderId } });
     if (!order) throw new AppError("NOT_FOUND", "הזמנה לא נמצאה", 404);
+    if (isHeldForLabReview(order.status)) {
+      throw new AppError("VALIDATION_ERROR", "לא ניתן לשנות שלבי ייצור לפני אישור המעבדה", 409);
+    }
 
     const completedStages = mapOrder(order).completedStages;
     if (!canUndoStage(currentUser, input.stage, completedStages, order.status)) {

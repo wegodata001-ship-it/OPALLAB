@@ -93,6 +93,8 @@ export type PricingMode = "REGULAR" | "ALL_IN_X" | "OTHER";
 
 export type OrderStatus =
   | "DRAFT"
+  | "PENDING_APPROVAL"
+  | "RETURNED"
   | "RECEIVED"
   | "FILES_ATTACHED"
   | "DESIGN"

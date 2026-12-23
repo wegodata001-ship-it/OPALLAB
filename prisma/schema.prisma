@@ -62,6 +62,8 @@ enum OrderCatalogCategory {
 
 enum OrderStatus {
   DRAFT
+  PENDING_APPROVAL
+  RETURNED
   RECEIVED
   FILES_ATTACHED
   DESIGN

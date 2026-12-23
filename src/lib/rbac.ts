@@ -246,6 +246,9 @@ export function validateAllowedTransition(
   user: Pick<User, "role" | "roles">,
 ): boolean {
   if (from === to) return true;
+  if (to === "PENDING_APPROVAL" || to === "RETURNED" || from === "PENDING_APPROVAL" || from === "RETURNED") {
+    return to === "CANCELLED" && isPrivilegedRole(user);
+  }
   if (isPrivilegedRole(user)) {
     if (to === "CANCELLED") return true;
     return ORDER_PIPELINE.includes(from) && ORDER_PIPELINE.includes(to);

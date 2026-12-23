@@ -9,6 +9,7 @@ import { LoadingOverlay } from "@/components/ui/loading-overlay";
 const PATH_MODULE: Record<string, AppModule> = {
   "/dashboard": "dashboard",
   "/orders/deleted": "deleted-orders",
+  "/orders/pending": "order-approval",
   "/orders": "orders",
   "/calendar": "calendar",
   "/workflow": "workflow",

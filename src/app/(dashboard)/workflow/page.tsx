@@ -42,6 +42,7 @@ import {
   sortWorkflowOrders,
   type WorkflowProgressFilter,
 } from "@/lib/workflow/workflow-sort";
+import { isHeldForLabReview } from "@/lib/orders/order-approval";
 
 const PROGRESS_FILTERS: { value: WorkflowProgressFilter; label: string }[] = [
   { value: "ALL", label: "הכל" },
@@ -95,7 +96,7 @@ export default function WorkflowPage() {
 
   const searchedOrders = filterByDateRange(
     orders.filter(
-      (o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status) && matchesOrderSearch(o, search),
+      (o) => !["DELIVERED", "CANCELLED", "SHIPPED"].includes(o.status) && !isHeldForLabReview(o.status) && matchesOrderSearch(o, search),
     ),
     (o) => o.entryDate,
     dateRange,

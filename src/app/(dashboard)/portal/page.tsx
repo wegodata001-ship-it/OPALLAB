@@ -38,6 +38,7 @@ export default function DoctorPortalHomePage() {
       />
 
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <PortalStat icon={Factory} tone="amber" label="ממתינות לאישור" value={stats.counts.AWAITING_APPROVAL} href="/portal/orders?bucket=AWAITING_APPROVAL" />
         <PortalStat icon={Factory} tone="blue" label="הזמנות בתהליך" value={stats.counts.IN_PROGRESS} href="/portal/orders?bucket=IN_PROGRESS" />
         <PortalStat icon={CheckCircle2} tone="violet" label="הושלמו — ממתינות למשלוח" value={stats.counts.COMPLETED} href="/portal/orders?bucket=COMPLETED" />
         <PortalStat icon={Truck} tone="sky" label="ממתינות למסירה" value={stats.counts.AWAITING_DELIVERY} href="/portal/orders?bucket=AWAITING_DELIVERY" />
